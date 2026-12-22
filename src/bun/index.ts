@@ -1,4 +1,5 @@
 import { ApplicationMenu, BrowserView, BrowserWindow, Updater, Utils } from 'electrobun/bun'
+import { translate, type TKey } from '../shared/i18n'
 import type { LegendaRPC } from '../shared/rpc'
 import type { AppSettings, CastPlaybackStatus, LogEntry } from '../shared/types'
 import type { WatchFiles } from '../shared/watch'
@@ -129,7 +130,7 @@ const rpc = BrowserView.defineRPC<LegendaRPC>({
         return downloadSubtitle(apiKey, video, result)
       }),
       getSettings: logged('getSettings', () => getSettings()),
-      saveSettings: logged('saveSettings', (settings) => saveSettings(settings)),
+      saveSettings: logged('saveSettings', (settings) => applySettings(settings)),
       exportSettings: logged('exportSettings', async () => {
         const savedPath = await saveFileDialog('legenda-ai-settings.json', 'Exportar configurações')
         if (!savedPath) return { savedPath: '' }
@@ -146,7 +147,7 @@ const rpc = BrowserView.defineRPC<LegendaRPC>({
         const file = files.filter((p) => p.length > 0)[0]
         if (!file) return getSettings()
         const parsed = JSON.parse(await Bun.file(file).text()) as Partial<AppSettings>
-        return saveSettings({ ...(await getSettings()), ...parsed })
+        return applySettings({ ...(await getSettings()), ...parsed })
       }),
       validateApiKey: logged('validateApiKey', ({ apiKey }) => validateApiKey(apiKey)),
       extractEmbedded: logged('extractEmbedded', ({ path, index, language, isText }) =>
@@ -263,33 +264,46 @@ mainWindow = new BrowserWindow({
 })
 
 // Menu nativo — sem ele, atalhos de edição (Cmd+V/C/X/A) não são roteados no macOS.
-ApplicationMenu.setApplicationMenu([
-  {
-    label: 'Legenda AI pra mim',
-    submenu: [
-      { role: 'about' },
-      { label: 'Buscar atualizações…', action: 'check-for-updates' },
-      { type: 'separator' },
-      { role: 'hide', accelerator: 'CmdOrCtrl+H' },
-      { role: 'hideOthers' },
-      { role: 'showAll' },
-      { type: 'separator' },
-      { role: 'quit', accelerator: 'CmdOrCtrl+Q' }
-    ]
-  },
-  {
-    label: 'Editar',
-    submenu: [
-      { role: 'undo', accelerator: 'CmdOrCtrl+Z' },
-      { role: 'redo', accelerator: 'CmdOrCtrl+Shift+Z' },
-      { type: 'separator' },
-      { role: 'cut', accelerator: 'CmdOrCtrl+X' },
-      { role: 'copy', accelerator: 'CmdOrCtrl+C' },
-      { role: 'paste', accelerator: 'CmdOrCtrl+V' },
-      { role: 'selectAll', accelerator: 'CmdOrCtrl+A' }
-    ]
-  }
-])
+// Segue o idioma da interface; é refeito quando as configurações mudam.
+function setMenu(lang: string): void {
+  const app = 'Legenda AI pra mim'
+  const t = (key: TKey): string => translate(lang, key, { app })
+  ApplicationMenu.setApplicationMenu([
+    {
+      label: app,
+      submenu: [
+        { label: t('menuAbout'), role: 'about' },
+        { label: t('menuCheckUpdates'), action: 'check-for-updates' },
+        { type: 'separator' },
+        { label: t('menuHide'), role: 'hide', accelerator: 'CmdOrCtrl+H' },
+        { label: t('menuHideOthers'), role: 'hideOthers' },
+        { label: t('menuShowAll'), role: 'showAll' },
+        { type: 'separator' },
+        { label: t('menuQuit'), role: 'quit', accelerator: 'CmdOrCtrl+Q' }
+      ]
+    },
+    {
+      label: t('menuEdit'),
+      submenu: [
+        { label: t('menuUndo'), role: 'undo', accelerator: 'CmdOrCtrl+Z' },
+        { label: t('menuRedo'), role: 'redo', accelerator: 'CmdOrCtrl+Shift+Z' },
+        { type: 'separator' },
+        { label: t('menuCut'), role: 'cut', accelerator: 'CmdOrCtrl+X' },
+        { label: t('menuCopy'), role: 'copy', accelerator: 'CmdOrCtrl+C' },
+        { label: t('menuPaste'), role: 'paste', accelerator: 'CmdOrCtrl+V' },
+        { label: t('menuSelectAll'), role: 'selectAll', accelerator: 'CmdOrCtrl+A' }
+      ]
+    }
+  ])
+}
+setMenu((await getSettings()).uiLanguage)
+
+/** Grava as configurações e põe o menu no idioma escolhido. */
+async function applySettings(settings: AppSettings): Promise<AppSettings> {
+  const saved = await saveSettings(settings)
+  setMenu(saved.uiLanguage)
+  return saved
+}
 
 // A partir daqui, todo log() do backend também vai para a coluna de Log na UI.
 setLogSink((entry) => messenger()?.log(entry))

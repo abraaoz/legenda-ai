@@ -11,6 +11,20 @@ export type UiLang = (typeof UI_LANG_CODES)[number]
 
 // Dicionário canônico (inglês) — define as CHAVES e serve de fallback.
 const en = {
+  // Menu nativo
+  menuAbout: 'About {app}',
+  menuCheckUpdates: 'Check for Updates…',
+  menuHide: 'Hide {app}',
+  menuHideOthers: 'Hide Others',
+  menuShowAll: 'Show All',
+  menuQuit: 'Quit {app}',
+  menuEdit: 'Edit',
+  menuUndo: 'Undo',
+  menuRedo: 'Redo',
+  menuCut: 'Cut',
+  menuCopy: 'Copy',
+  menuPaste: 'Paste',
+  menuSelectAll: 'Select All',
   // Header / marca
   appTagline: 'Download or translate synced subtitles for your videos',
   settings: 'Settings',
@@ -198,6 +212,20 @@ export type Dict = typeof en
 export type TKey = keyof Dict
 
 const ptBR: Dict = {
+  // Menu nativo
+  menuAbout: 'Sobre o {app}',
+  menuCheckUpdates: 'Buscar atualizações…',
+  menuHide: 'Ocultar {app}',
+  menuHideOthers: 'Ocultar Outros',
+  menuShowAll: 'Mostrar Tudo',
+  menuQuit: 'Encerrar {app}',
+  menuEdit: 'Editar',
+  menuUndo: 'Desfazer',
+  menuRedo: 'Refazer',
+  menuCut: 'Recortar',
+  menuCopy: 'Copiar',
+  menuPaste: 'Colar',
+  menuSelectAll: 'Selecionar Tudo',
   appTagline: 'Baixe ou traduza legendas sincronizadas para seus vídeos',
   settings: 'Configurações',
   pause: 'Pausar',
@@ -363,6 +391,20 @@ const ptBR: Dict = {
 
 const ptPT: Dict = {
   ...ptBR,
+  // Menu nativo
+  menuAbout: 'Acerca de {app}',
+  menuCheckUpdates: 'Procurar atualizações…',
+  menuHide: 'Ocultar {app}',
+  menuHideOthers: 'Ocultar outras',
+  menuShowAll: 'Mostrar tudo',
+  menuQuit: 'Sair de {app}',
+  menuEdit: 'Edição',
+  menuUndo: 'Desfazer',
+  menuRedo: 'Refazer',
+  menuCut: 'Cortar',
+  menuCopy: 'Copiar',
+  menuPaste: 'Colar',
+  menuSelectAll: 'Selecionar tudo',
   appTagline: 'Descarregue ou traduza legendas sincronizadas para os seus vídeos',
   seekHint: 'Clique para saltar',
   addYourVideos: 'Adicione os seus vídeos',
@@ -451,6 +493,20 @@ const ptPT: Dict = {
 }
 
 const es: Dict = {
+  // Menu nativo
+  menuAbout: 'Acerca de {app}',
+  menuCheckUpdates: 'Buscar actualizaciones…',
+  menuHide: 'Ocultar {app}',
+  menuHideOthers: 'Ocultar otros',
+  menuShowAll: 'Mostrar todo',
+  menuQuit: 'Salir de {app}',
+  menuEdit: 'Edición',
+  menuUndo: 'Deshacer',
+  menuRedo: 'Rehacer',
+  menuCut: 'Cortar',
+  menuCopy: 'Copiar',
+  menuPaste: 'Pegar',
+  menuSelectAll: 'Seleccionar todo',
   appTagline: 'Descarga o traduce subtítulos sincronizados para tus vídeos',
   settings: 'Configuración',
   pause: 'Pausar',
@@ -615,6 +671,20 @@ const es: Dict = {
 }
 
 const fr: Dict = {
+  // Menu nativo
+  menuAbout: 'À propos de {app}',
+  menuCheckUpdates: 'Rechercher les mises à jour…',
+  menuHide: 'Masquer {app}',
+  menuHideOthers: 'Masquer les autres',
+  menuShowAll: 'Tout afficher',
+  menuQuit: 'Quitter {app}',
+  menuEdit: 'Édition',
+  menuUndo: 'Annuler',
+  menuRedo: 'Rétablir',
+  menuCut: 'Couper',
+  menuCopy: 'Copier',
+  menuPaste: 'Coller',
+  menuSelectAll: 'Tout sélectionner',
   appTagline: 'Téléchargez ou traduisez des sous-titres synchronisés pour vos vidéos',
   settings: 'Paramètres',
   pause: 'Pause',
@@ -779,6 +849,20 @@ const fr: Dict = {
 }
 
 const it: Dict = {
+  // Menu nativo
+  menuAbout: 'Informazioni su {app}',
+  menuCheckUpdates: 'Verifica aggiornamenti…',
+  menuHide: 'Nascondi {app}',
+  menuHideOthers: 'Nascondi altre',
+  menuShowAll: 'Mostra tutte',
+  menuQuit: 'Esci da {app}',
+  menuEdit: 'Modifica',
+  menuUndo: 'Annulla',
+  menuRedo: 'Ripristina',
+  menuCut: 'Taglia',
+  menuCopy: 'Copia',
+  menuPaste: 'Incolla',
+  menuSelectAll: 'Seleziona tutto',
   appTagline: 'Scarica o traduci sottotitoli sincronizzati per i tuoi video',
   settings: 'Impostazioni',
   pause: 'Pausa',
@@ -943,6 +1027,20 @@ const it: Dict = {
 }
 
 const de: Dict = {
+  // Menu nativo
+  menuAbout: 'Über {app}',
+  menuCheckUpdates: 'Nach Updates suchen…',
+  menuHide: '{app} ausblenden',
+  menuHideOthers: 'Andere ausblenden',
+  menuShowAll: 'Alle einblenden',
+  menuQuit: '{app} beenden',
+  menuEdit: 'Bearbeiten',
+  menuUndo: 'Widerrufen',
+  menuRedo: 'Wiederholen',
+  menuCut: 'Ausschneiden',
+  menuCopy: 'Kopieren',
+  menuPaste: 'Einsetzen',
+  menuSelectAll: 'Alles auswählen',
   appTagline: 'Lade oder übersetze synchronisierte Untertitel für deine Videos',
   settings: 'Einstellungen',
   pause: 'Pause',
@@ -1107,6 +1205,20 @@ const de: Dict = {
 }
 
 const ja: Dict = {
+  // Menu nativo
+  menuAbout: '{app} について',
+  menuCheckUpdates: 'アップデートを確認…',
+  menuHide: '{app} を非表示',
+  menuHideOthers: 'ほかを非表示',
+  menuShowAll: 'すべてを表示',
+  menuQuit: '{app} を終了',
+  menuEdit: '編集',
+  menuUndo: '取り消す',
+  menuRedo: 'やり直す',
+  menuCut: 'カット',
+  menuCopy: 'コピー',
+  menuPaste: 'ペースト',
+  menuSelectAll: 'すべてを選択',
   appTagline: '動画に合った同期字幕をダウンロード・翻訳',
   settings: '設定',
   pause: '一時停止',

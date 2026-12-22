@@ -53,7 +53,7 @@ Grab the latest version from the **[Releases](https://github.com/abraaoz/legenda
 > **On Windows**: **More info → Run anyway**.
 
 Once installed, the app **updates itself** (menu **Legenda AI pra mim → Check for
-updates…**).
+Updates…**).
 
 ## What you need
 

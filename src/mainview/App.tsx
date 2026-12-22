@@ -15,7 +15,7 @@ import {
   type WatchEntry,
   type WatchFiles,
 } from "../shared/watch";
-import { UI_LANG_CODES, langLabel, translate, type TKey } from "./i18n";
+import { UI_LANG_CODES, langLabel, translate, type TKey } from "../shared/i18n";
 import type {
   AppSettings,
   CastDevice,
