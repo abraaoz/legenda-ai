@@ -24,6 +24,11 @@ when it can be, and it never sends your files anywhere.
   whether **Chromecast/Google TV** or a **Samsung Smart TV** (and other DLNA
   TVs), with play/pause and a working time bar (skip forward/back). It converts
   the video when the TV can't handle the format.
+- ▶️ **Continues where you left off** — pick a folder, play it on your TV, and the
+  app remembers the spot in each video. *Play all on TV* plays the whole list in
+  order, skipping what you've already watched.
+- 🎞️ **Silent preview** — every video in the list has a small player: click the
+  picture to take a look, without sound.
 - 🌐 **Multi-language app** — the interface is available in English, Portuguese,
   Spanish, French, Italian, German, and Japanese (**⚙️ Settings → Languages**).
 
@@ -52,8 +57,8 @@ updates…**).
 
 ## What you need
 
-- **ffmpeg** (to read embedded subtitles and convert video for the TV): on Mac,
-  `brew install ffmpeg`. The app tells you if it's missing.
+- **ffmpeg** (to read embedded subtitles, show the previews, and convert video
+  for the TV): on Mac, `brew install ffmpeg`. The app tells you if it's missing.
 - **OpenSubtitles key** (only to download subtitles): create one for free at
   [opensubtitles.com](https://www.opensubtitles.com) → *Consumers* → generate an
   *API Key* and paste it into **⚙️ Settings**.
@@ -72,6 +77,14 @@ updates…**).
    video** (e.g., `Movie.pt-BR.srt`), ready for any player.
 5. **Watch on the TV** — *📺 Play on TV*, pick the TV and the subtitle, and hit
    play. Use the time bar to skip.
+6. **Binge a series** — select the season's **folder**, click *📺 Play all on TV*,
+   and pick the TV. Each episode starts when the previous one ends, with the
+   subtitle in your language if there is one next to the video. Next time, select
+   the same folder and choose *Continue*.
+
+An episode counts as watched once it passes 95%, and is then dimmed in the list. You
+can also use *Mark as watched* or *Forget it was watched* on each video. Progress is
+only saved for videos added **by folder**.
 
 Everything the app does shows up in real time in the **log column** on the right.
 
@@ -79,6 +92,9 @@ Everything the app does shows up in real time in the **log column** on the right
 
 Your videos **never leave your computer**. Translation via Apple/Ollama is 100%
 local. Only the subtitle text is sent if you choose Azure (cloud).
+
+Your watching progress stays in a small hidden file, `.legendaai`, inside the folder
+you selected. Delete it to start over.
 
 ---
 

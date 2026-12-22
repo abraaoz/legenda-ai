@@ -24,6 +24,11 @@ dá, e sem enviar seus arquivos pra lugar nenhum.
   **Chromecast/Google TV** ou **Samsung Smart TV** (e outras TVs com DLNA), com
   play/pause e a barra de tempo funcionando (pular pra frente/trás). Converte o
   vídeo quando a TV não aceita o formato.
+- ▶️ **Continua de onde você parou** — selecione uma pasta, toque na TV, e o app
+  lembra o ponto de cada vídeo. O *Play all on TV* toca a lista inteira em ordem,
+  pulando o que você já assistiu.
+- 🎞️ **Prévia sem som** — cada vídeo da lista tem um player pequeno: clique na
+  imagem para dar uma olhada, sem som.
 - 🌐 **App em vários idiomas** — a interface está disponível em inglês, português,
   espanhol, francês, italiano, alemão e japonês (**⚙️ Settings → Languages**).
 
@@ -52,8 +57,8 @@ Buscar atualizações…**).
 
 ## O que você precisa ter
 
-- **ffmpeg** (para ler legendas embutidas e converter vídeo pra TV):
-  no Mac, `brew install ffmpeg`. O app avisa se estiver faltando.
+- **ffmpeg** (para ler legendas embutidas, mostrar as prévias e converter vídeo
+  pra TV): no Mac, `brew install ffmpeg`. O app avisa se estiver faltando.
 - **Chave do OpenSubtitles** (só para baixar legendas): crie grátis em
   [opensubtitles.com](https://www.opensubtitles.com) → *Consumers* → gere uma
   *API Key* e cole em **⚙️ Settings**.
@@ -72,6 +77,14 @@ Buscar atualizações…**).
    (ex.: `Filme.pt-BR.srt`), pronta pra qualquer player.
 5. **Assistir na TV** — *📺 Play on TV*, escolha a TV e a legenda, e dê play. Use a
    barrinha de tempo para pular.
+6. **Maratonar uma série** — selecione a **pasta** da temporada, clique em *📺 Play
+   all on TV* e escolha a TV. Cada episódio começa quando o anterior termina, com a
+   legenda no seu idioma, se houver uma ao lado do vídeo. Na próxima vez, selecione
+   a mesma pasta e escolha *Continue*.
+
+Um episódio conta como assistido quando passa de 95%, e então fica esmaecido na lista.
+Você também pode usar *Mark as watched* ou *Forget it was watched* em cada vídeo. O
+progresso só é salvo para vídeos adicionados **por pasta**.
 
 Tudo o que o app faz aparece em tempo real na **coluna de log** à direita.
 
@@ -79,6 +92,9 @@ Tudo o que o app faz aparece em tempo real na **coluna de log** à direita.
 
 Seus vídeos **nunca saem do seu computador**. A tradução pela Apple/Ollama é 100%
 local. Só o texto da legenda é enviado se você escolher o Azure (nuvem).
+
+O progresso do que você assistiu fica num pequeno arquivo oculto, `.legendaai`, dentro
+da pasta que você selecionou. Apague-o para recomeçar do zero.
 
 ---
 
