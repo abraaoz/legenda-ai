@@ -48,6 +48,14 @@ export interface VideoInfo {
   ocrAvailable: boolean
 }
 
+/** Prévia sem som do card (URLs do servidor local; ver lib/preview.ts). */
+export interface PreviewInfo {
+  poster: string
+  /** Playlist HLS em miniatura. */
+  stream: string
+  durationSec: number
+}
+
 export interface SubtitleResult {
   /** file_id usado para efetivar o download na API. */
   fileId: number
@@ -226,4 +234,9 @@ export interface CastStartArgs {
   title: string
   /** Máx. de RAM (GB) para os segmentos transcodados (do setting castRamGb). */
   ramGb: number
+  /** Pasta selecionada que contém o vídeo: o progresso é gravado no
+   * `.legendaai` dela. Ausente = vídeo avulso, nada é gravado. */
+  watchFolder?: string
+  /** Começa deste ponto (segundos) — "continuar assistindo". */
+  startSec?: number
 }

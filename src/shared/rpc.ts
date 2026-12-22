@@ -12,6 +12,7 @@ import type {
   ExtractArgs,
   LogEntry,
   OllamaStatus,
+  PreviewInfo,
   SearchArgs,
   SubtitleResult,
   TranslateProgress,
@@ -20,6 +21,7 @@ import type {
   ValidateResult,
   VideoInfo
 } from './types'
+import type { WatchFiles } from './watch'
 
 // Contrato de RPC tipado entre o processo Bun (main) e a webview (React).
 // Lado "bun": funções que a UI chama. Lado "webview": funções que o main
@@ -34,6 +36,8 @@ export type LegendaRPC = {
       listVideosInFolder: { params: { dir: string }; response: { ok: boolean; videos: string[] } }
       /** Existe no disco? (checagem barata p/ arquivos avulsos no refresh). */
       pathExists: { params: { path: string }; response: boolean }
+      /** Prévia sem som do vídeo (null = sem ffmpeg ou arquivo ilegível). */
+      previewFor: { params: { path: string }; response: PreviewInfo | null }
       analyzeVideo: { params: { path: string }; response: VideoInfo }
       searchSubtitles: { params: SearchArgs; response: SubtitleResult[] }
       downloadSubtitle: { params: DownloadArgs; response: DownloadResult }
@@ -65,7 +69,13 @@ export type LegendaRPC = {
       getLogBuffer: { params: Record<string, never>; response: LogEntry[] }
       castDiscover: { params: Record<string, never>; response: CastDevice[] }
       castStart: { params: CastStartArgs; response: boolean }
+      /** Playlist: toca vários vídeos em sequência (avanço automático). */
+      castStartQueue: { params: { items: CastStartArgs[] }; response: boolean }
       castControl: { params: { action: 'play' | 'pause' | 'stop' | 'seek'; seconds?: number }; response: boolean }
+      /** Lê o `.legendaai` da pasta ({} se não houver). */
+      readWatch: { params: { folder: string }; response: WatchFiles }
+      /** Marca como assistido, ou esquece (key = caminho relativo à pasta). */
+      setWatched: { params: { folder: string; key: string; watched: boolean }; response: boolean }
     }
   }>
   webview: RPCSchema<{
@@ -77,6 +87,8 @@ export type LegendaRPC = {
       log: LogEntry
       // Estado de reprodução na TV (Chromecast).
       castStatus: CastPlaybackStatus
+      // O `.legendaai` de uma pasta mudou (progresso, assistido, esquecido).
+      watchChanged: { folder: string; files: WatchFiles }
     }
   }>
 }

@@ -2,8 +2,10 @@
 // Mantém UMA sessão ativa por vez (trocar de vídeo/TV encerra a anterior).
 
 import type { CastDevice, CastPlaybackStatus, CastStartArgs } from '../../../shared/types'
+import { WATCHED_FRACTION, watchKey } from '../../../shared/watch'
 import { resolveBinary } from '../ffmpeg'
-import { logi, loge } from '../logger'
+import { logi, loge, logw } from '../logger'
+import { saveProgress } from '../watch'
 import { discoverCastDevices, discoverDlnaDevices, localIp } from './discover'
 import { CastConnection } from './client'
 import { DlnaConnection } from './dlna'
@@ -85,6 +87,69 @@ let deviceName = ''
 let lastDuration = 0
 let statusSink: ((s: CastPlaybackStatus) => void) | null = null
 
+// Playlist ("Tocar todos na TV"): fila gerida pelo app — quando o item atual
+// termina (poll detecta parada perto do fim), avança sozinho pro próximo.
+let queue: CastStartArgs[] = []
+let qIndex = -1
+let advancing = false
+
+// Progresso do item atual. `lastPos` só anda enquanto toca/pausa: parada, a TV
+// devolve 0. E só conta depois da retomada — até lá a TV está em 0:00, e gravar
+// isso apagaria o ponto salvo.
+let current: CastStartArgs | null = null
+let lastPos = 0
+let tracking = false
+let savedPos = 0
+let savedAt = 0
+const SAVE_EVERY_MS = 10_000
+
+/** Grava a posição atual no `.legendaai` da pasta (se o vídeo veio de uma). */
+async function flushProgress(): Promise<void> {
+  const folder = current?.watchFolder
+  if (!folder || !current || !tracking || lastPos === savedPos) return
+  const key = watchKey(folder, current.videoPath)
+  if (key === null) return
+  savedPos = lastPos
+  savedAt = Date.now()
+  try {
+    await saveProgress(folder, key, lastPos, lastDuration)
+  } catch (err) {
+    // pasta só-leitura ou drive ejetado: não atrapalha a reprodução
+    logw(`Não consegui gravar o progresso em ${folder}: ${(err as Error).message || String(err)}`)
+  }
+}
+
+/** Libera a gravação: a TV já está no ponto certo. */
+function startTracking(): void {
+  tracking = true
+  savedAt = Date.now()
+}
+
+/** Chamado a cada amostra de status: rastreia o progresso e avança a fila no
+ * fim natural do item (estado parado após ter tocado perto do fim). */
+function onPlaybackSample(state: string, currentTime: number, duration: number): void {
+  if (!tracking) return
+  if ((state === 'PLAYING' || state === 'PAUSED') && currentTime > 0) {
+    lastPos = currentTime
+    if (Date.now() - savedAt >= SAVE_EVERY_MS) void flushProgress()
+    return
+  }
+  const stopped = state === 'IDLE' || state === 'STOPPED'
+  const nearEnd = duration > 0 && lastPos >= duration * WATCHED_FRACTION
+  if (!stopped || !nearEnd) return
+  void flushProgress()
+  if (!advancing && qIndex >= 0 && qIndex + 1 < queue.length) {
+    advancing = true
+    qIndex++
+    logi(`Cast: playlist — tocando ${qIndex + 1}/${queue.length}`)
+    playItem(queue[qIndex])
+      .catch((err) => loge(`Cast: a playlist parou: ${(err as Error).message}`))
+      .finally(() => {
+        advancing = false
+      })
+  }
+}
+
 export function setCastStatusSink(fn: (s: CastPlaybackStatus) => void): void {
   statusSink = fn
 }
@@ -100,11 +165,13 @@ export async function castDiscover(): Promise<CastDevice[]> {
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** Inicia (ou troca) a reprodução na TV. */
-export async function castStart(args: CastStartArgs): Promise<void> {
-  await castStop()
+/** Toca UM item — encerra o anterior mas PRESERVA a fila (usado no avanço). */
+async function playItem(args: CastStartArgs): Promise<void> {
+  await teardown()
   deviceName = args.deviceName
   lastDuration = 0
+  current = args
+  lastPos = savedPos = args.startSec ?? 0
   const probe = await probeVideo(args.videoPath)
   lastDuration = probe.durationSec
   const ip = await localIp(args.deviceHost)
@@ -114,6 +181,23 @@ export async function castStart(args: CastStartArgs): Promise<void> {
 
   if (args.protocol === 'dlna') return startDlna(args, probe, ip, onClose)
   return startChromecast(args, probe, ip, onClose)
+}
+
+/** Inicia (ou troca) a reprodução de UM vídeo na TV (sem fila). */
+export async function castStart(args: CastStartArgs): Promise<void> {
+  queue = []
+  qIndex = -1
+  return playItem(args)
+}
+
+/** Enfileira vários vídeos e toca em ordem, avançando sozinho a cada fim. */
+export async function castStartQueue(items: CastStartArgs[]): Promise<void> {
+  if (items.length === 0) return
+  queue = items
+  qIndex = 0
+  advancing = false
+  logi(`Cast: playlist de ${items.length} vídeo(s) — tocando 1/${items.length}`)
+  return playItem(queue[0])
 }
 
 /**
@@ -131,16 +215,20 @@ async function startDlna(args: CastStartArgs, probe: Probe, ip: string, onClose:
     curState = st.playerState
     curT = st.currentTime
     if (st.duration > 0 && lastDuration === 0) lastDuration = st.duration
+    const duration = lastDuration || st.duration
     statusSink?.({
       device: deviceName,
       playerState: st.playerState,
       currentTime: st.currentTime,
-      duration: lastDuration || st.duration
+      duration
     })
+    onPlaybackSample(st.playerState, st.currentTime, duration)
   }
   dc.onClose = onClose
   await dc.open()
 
+  // Data do arquivo ORIGINAL (não do temp transcodado) pro dc:date do DIDL.
+  const dateMs = Bun.file(args.videoPath).lastModified
   const load = (contentUrl: string, contentType: string, converted: boolean): Promise<void> =>
     dc.load({
       contentUrl,
@@ -149,8 +237,24 @@ async function startDlna(args: CastStartArgs, probe: Probe, ip: string, onClose:
       title: args.title,
       durationSec: probe.durationSec,
       subtitleUrl: server?.subtitleUrl,
-      subtitleLang: args.subtitleLang
+      subtitleLang: args.subtitleLang,
+      dateMs
     })
+
+  // O AVTransport não tem "tocar a partir de": retomar = salto já tocando.
+  const resume = async (): Promise<void> => {
+    for (let tries = 0; args.startSec && tries < 3 && conn === dc; tries++) {
+      try {
+        await dc.seek(args.startSec)
+        logi(`Cast: continuando de ${Math.floor(args.startSec / 60)}min ${Math.floor(args.startSec % 60)}s`)
+        break
+      } catch (err) {
+        logw(`Cast: a TV recusou o salto: ${(err as Error).message}`)
+        await Bun.sleep(1000)
+      }
+    }
+    if (conn === dc) startTracking()
+  }
 
   // 1) DIRECT-PLAY (serve o arquivo cru por byte-range e deixa a TV tentar).
   server = startCastServer({
@@ -166,6 +270,7 @@ async function startDlna(args: CastStartArgs, probe: Probe, ip: string, onClose:
   // um arquivo grande que só demorou a bufferizar na rede.
   if (await waitForPlayback(() => ({ state: curState, t: curT }), 20000)) {
     logi(`Cast: reproduzindo "${args.title}"${server.subtitleUrl ? ' com legenda' : ''} em "${args.deviceName}" (DLNA, direct-play)`)
+    await resume()
     return
   }
   if (conn !== dc) return // usuário cancelou durante a espera
@@ -188,9 +293,9 @@ async function startDlna(args: CastStartArgs, probe: Probe, ip: string, onClose:
       statusSink?.({ device: deviceName, playerState: 'BUFFERING', currentTime: 0, duration: probe.durationSec })
     }
   })
-  const current = dlnaTmp
+  const tmp = dlnaTmp
   const ok = await dlnaTmp.done
-  if (dlnaTmp !== current || conn !== dc) return // cancelado durante a conversão
+  if (dlnaTmp !== tmp || conn !== dc) return // cancelado durante a conversão
   if (!ok) throw new Error('Falha ao converter o vídeo para a TV.')
   logi('Cast: conversão concluída — iniciando reprodução.')
   server = startCastServer({
@@ -203,6 +308,7 @@ async function startDlna(args: CastStartArgs, probe: Probe, ip: string, onClose:
   })
   await load(server.videoUrl, server.contentType, true)
   logi(`Cast: reproduzindo "${args.title}"${server.subtitleUrl ? ' com legenda' : ''} em "${args.deviceName}" (DLNA, convertido)`)
+  if (await waitForPlayback(() => ({ state: curState, t: curT }), 20000)) await resume()
 }
 
 /** Chromecast: decide o transcode por codec (probe) e usa HLS ao vivo se precisar. */
@@ -232,12 +338,10 @@ async function startChromecast(args: CastStartArgs, probe: Probe, ip: string, on
     // soubermos — no modo transcode (pipe ao vivo) a duração dele é falsa (cresce).
     const dur = Number((st.media as { duration?: number } | undefined)?.duration ?? 0)
     if (dur > 0 && lastDuration === 0) lastDuration = dur
-    statusSink?.({
-      device: deviceName,
-      playerState: String(st.playerState ?? ''),
-      currentTime: Number(st.currentTime ?? 0),
-      duration: lastDuration
-    })
+    const state = String(st.playerState ?? '')
+    const currentTime = Number(st.currentTime ?? 0)
+    statusSink?.({ device: deviceName, playerState: state, currentTime, duration: lastDuration })
+    onPlaybackSample(state, currentTime, lastDuration)
   }
   cc.onClose = onClose
 
@@ -248,10 +352,12 @@ async function startChromecast(args: CastStartArgs, probe: Probe, ip: string, on
     contentType: server.contentType,
     title: args.title,
     durationSec: probe.durationSec,
+    startSec: args.startSec,
     subtitleUrl: server.subtitleUrl,
     subtitleLang: args.subtitleLang,
     subtitleLabel: args.subtitleLabel
   })
+  if (conn === cc) startTracking()
   logi(
     `Cast: reproduzindo "${args.title}"${server.subtitleUrl ? ' com legenda' : ''}${transcode ? ' (transcode)' : ''} em "${args.deviceName}"`
   )
@@ -269,7 +375,20 @@ export async function castControl(action: 'play' | 'pause' | 'stop' | 'seek', se
   }
 }
 
+/** Para TUDO (incl. a fila) — é o stop "do usuário". */
 export async function castStop(): Promise<void> {
+  queue = []
+  qIndex = -1
+  advancing = false
+  await teardown()
+}
+
+/** Encerra a sessão atual (conn/server/temp) SEM mexer na fila — usado no
+ * avanço de playlist e por dentro do castStop. */
+async function teardown(): Promise<void> {
+  await flushProgress() // antes do Stop: depois dele a TV volta a 0:00
+  tracking = false
+  current = null
   if (conn) {
     try {
       await conn.stop()

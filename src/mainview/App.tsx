@@ -1,6 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { AppLogo } from "./AppLogo";
-import { api, onCastStatus, onLog, onTranslateProgress } from "./api";
+import { Preview } from "./Preview";
+import {
+  api,
+  onCastStatus,
+  onLog,
+  onTranslateProgress,
+  onWatchChanged,
+} from "./api";
+import {
+  continueIndex,
+  watchFolderOf,
+  watchKey,
+  type WatchEntry,
+  type WatchFiles,
+} from "../shared/watch";
 import { UI_LANG_CODES, langLabel, translate, type TKey } from "./i18n";
 import type {
   AppSettings,
@@ -181,9 +195,43 @@ export default function App() {
     rootsRef.current = roots;
   }, [roots]);
 
+  // "Continuar assistindo": o .legendaai de cada pasta selecionada.
+  const [watch, setWatch] = useState<Record<string, WatchFiles>>({});
+  useEffect(
+    () =>
+      onWatchChanged((folder, files) =>
+        setWatch((prev) => ({ ...prev, [folder]: files })),
+      ),
+    [],
+  );
+  async function loadWatch(folder: string): Promise<void> {
+    try {
+      const files = await api.readWatch(folder);
+      setWatch((prev) => ({ ...prev, [folder]: files }));
+    } catch {
+      // pasta inacessível — mantém o que já se sabia
+    }
+  }
+  function watchOf(path: string): WatchEntry | undefined {
+    const folder = watchFolderOf(roots, path);
+    return folder ? watch[folder]?.[watchKey(folder, path)!] : undefined;
+  }
+  async function setWatched(video: VideoState, watched: boolean): Promise<void> {
+    const folder = watchFolderOf(roots, video.path);
+    if (!folder) return;
+    try {
+      await api.setWatched(folder, watchKey(folder, video.path)!, watched);
+    } catch (err) {
+      patch(video.id, {
+        message: t("errorPrefix", { msg: (err as Error).message }),
+      });
+    }
+  }
+
   // Cast (Tocar na TV)
   const [castStatus, setCastStatus] = useState<CastPlaybackStatus | null>(null);
   const [castPickerFor, setCastPickerFor] = useState<string | null>(null);
+  const [castAllOpen, setCastAllOpen] = useState(false);
   const [castDevices, setCastDevices] = useState<CastDevice[]>([]);
   const [castDiscovering, setCastDiscovering] = useState(false);
   const [pickDevice, setPickDevice] = useState("");
@@ -359,7 +407,10 @@ export default function App() {
     setPickingFolder(true);
     try {
       const { dir, videos: found } = await api.selectFolder();
-      if (dir) setRoots((r) => (r.includes(dir) ? r : [...r, dir]));
+      if (dir) {
+        setRoots((r) => (r.includes(dir) ? r : [...r, dir]));
+        await loadWatch(dir);
+      }
       await addPaths(found);
     } finally {
       setPickingFolder(false);
@@ -440,6 +491,7 @@ export default function App() {
           const res = await api.listVideosInFolder(dir);
           if (!res.ok) continue;
           reachable.push(dir);
+          await loadWatch(dir); // pode ter mudado em outra máquina
           for (const p of res.videos) scanned.add(p);
         } catch {
           // inacessível — ignora esta raiz
@@ -773,7 +825,7 @@ export default function App() {
     }
   }
 
-  async function startCast(video: VideoState): Promise<void> {
+  async function startCast(video: VideoState, startSec = 0): Promise<void> {
     if (!video.info || !pickDevice) return;
     const dev = castDevices.find((d) => d.id === pickDevice);
     if (!dev) return;
@@ -793,12 +845,72 @@ export default function App() {
           : undefined,
         title: video.name,
         ramGb: settings.castRamGb,
+        watchFolder: watchFolderOf(roots, video.info.path),
+        startSec,
       });
     } catch (err) {
       patch(video.id, {
         message: t("castFailed", { msg: (err as Error).message }),
       });
     }
+  }
+
+  // --- Tocar TODOS na TV (playlist) ---
+  async function openCastAll(): Promise<void> {
+    setCastAllOpen(true);
+    setCastDevices([]);
+    setPickDevice("");
+    setCastDiscovering(true);
+    try {
+      const devs = await api.castDiscover();
+      setCastDevices(devs);
+      setPickDevice(devs[0]?.id ?? "");
+    } finally {
+      setCastDiscovering(false);
+    }
+  }
+
+  // De onde a lista continua (null = nunca começou, ou já viu tudo).
+  const ready = videos.filter((v) => v.info);
+  const resumeAt = continueIndex(ready.map((v) => watchOf(v.path)));
+  const resumeVideo = resumeAt >= 0 ? ready[resumeAt] : null;
+
+  /** resume: parte do ponto salvo e pula os já assistidos; senão, tudo do início. */
+  async function startCastAll(resume: boolean): Promise<void> {
+    const dev = castDevices.find((d) => d.id === pickDevice);
+    if (!dev) return;
+    setCastAllOpen(false);
+    const target = settings.language.toLowerCase();
+    // Monta a fila com os vídeos da lista, cada um com a legenda no idioma alvo.
+    const items = ready
+      .filter(
+        (v, i) =>
+          !resume ||
+          i === resumeAt ||
+          (i > resumeAt && !watchOf(v.path)?.watched),
+      )
+      .map((v) => {
+        const sub =
+          v.info!.external.find((s) => s.language.toLowerCase() === target) ??
+          undefined;
+        return {
+          deviceHost: dev.host,
+          deviceName: dev.name,
+          protocol: dev.protocol,
+          controlUrl: dev.controlUrl,
+          videoPath: v.info!.path,
+          subtitlePath: sub?.path,
+          subtitleLang: sub?.language || undefined,
+          subtitleLabel: sub
+            ? sub.language.toUpperCase() || t("subtitle")
+            : undefined,
+          title: v.name,
+          ramGb: settings.castRamGb,
+          watchFolder: watchFolderOf(roots, v.path),
+          startSec: resume ? (watchOf(v.path)?.positionSec ?? 0) : 0,
+        };
+      });
+    if (items.length) await api.castStartQueue(items);
   }
 
   async function saveSettings(next: AppSettings): Promise<void> {
@@ -941,6 +1053,7 @@ export default function App() {
                   }),
               );
               return (
+                <>
                 <div className="list-toolbar">
                   <p className="list-count">
                     {t(
@@ -961,6 +1074,14 @@ export default function App() {
                     title={t("refreshTitle")}
                   >
                     {refreshing ? t("updating") : `🔄 ${t("refresh")}`}
+                  </button>
+                  <button
+                    className="ghost sm"
+                    onClick={() => void openCastAll()}
+                    disabled={castAllOpen}
+                    title={t("playAllOnTvTitle")}
+                  >
+                    📺 {t("playAllOnTv")}
                   </button>
                   {anyBusy && (
                     <button className="ghost sm" onClick={cancelAll}>
@@ -985,52 +1106,9 @@ export default function App() {
                     })}
                   </button>
                 </div>
-              );
-            })()}
-
-          <section className="list">
-            {videos.map((video) => (
-              <article className="card" key={video.id}>
-                <div className="card-head">
-                  <div className="card-meta">
-                    <strong title={video.path}>{video.name}</strong>
-                    <span className="muted">
-                      {video.status === "analyzing" && t("computingHash")}
-                      {video.status === "error" &&
-                        t("errorPrefix", { msg: video.error ?? "" })}
-                      {video.info &&
-                        `${formatSize(video.info.size)} · hash ${video.info.hash}`}
-                    </span>
-                  </div>
-                  <div className="card-head-actions">
-                    <button
-                      className="ghost sm"
-                      disabled={!video.info || castPickerFor === video.id}
-                      title={t("playOnTvTitle")}
-                      onClick={() => openCastPicker(video)}
-                    >
-                      📺 {t("playOnTv")}
-                    </button>
-                    <button
-                      className="primary sm"
-                      disabled={video.status !== "ready" || video.searching}
-                      onClick={() => search(video)}
-                    >
-                      {video.searching ? t("searching") : t("searchOpenSubtitles")}
-                    </button>
-                    <button
-                      className="ghost sm remove-btn"
-                      title={t("removeFromList")}
-                      onClick={() => removeVideo(video)}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </div>
-
-                {castPickerFor === video.id && video.info && (
+                {castAllOpen && (
                   <div className="cast-picker">
-                    <span className="section-label">📺 {t("playOnTv")}</span>
+                    <span className="section-label">📺 {t("playAllOnTv")}</span>
                     {castDiscovering ? (
                       <span className="muted">{t("searchingDevices")}</span>
                     ) : castDevices.length === 0 ? (
@@ -1051,331 +1129,475 @@ export default function App() {
                             ))}
                           </select>
                         </label>
-                        <label>
-                          {t("subtitle")}
-                          <select
-                            value={pickSub}
-                            onChange={(e) => setPickSub(e.target.value)}
+                        {resumeVideo && (
+                          <button
+                            className="primary sm"
+                            disabled={!pickDevice}
+                            title={resumeVideo.name}
+                            onClick={() => void startCastAll(true)}
                           >
-                            <option value="">{t("noSubtitle")}</option>
-                            {video.info.external.map((s: ExternalSubtitle) => (
-                              <option key={s.path} value={s.path}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                            ▶{" "}
+                            {t("continueVideo", {
+                              name: resumeVideo.name,
+                              time: fmtTime(
+                                watchOf(resumeVideo.path)?.positionSec ?? 0,
+                              ),
+                            })}
+                          </button>
+                        )}
                         <button
-                          className="primary sm"
+                          className={resumeVideo ? "ghost sm" : "primary sm"}
                           disabled={!pickDevice}
-                          onClick={() => startCast(video)}
+                          onClick={() => void startCastAll(false)}
                         >
-                          ▶ {t("play")}
+                          {resumeVideo ? t("fromBeginning") : `▶ ${t("play")}`}
                         </button>
                       </div>
                     )}
                     <button
                       className="ghost sm"
-                      onClick={() => setCastPickerFor(null)}
+                      onClick={() => setCastAllOpen(false)}
                     >
                       {t("close")}
                     </button>
                   </div>
                 )}
+                </>
+              );
+            })()}
 
-                {video.info && video.info.embedded.length > 0 && (
-                  <div className="embedded">
-                    <p className="section-label">{t("embeddedTitle")}</p>
-                    <ul className="results">
-                      {video.info.embedded.map((sub) => {
-                        const st = video.translations?.[sub.index];
-                        const translating =
-                          video.translatingIndex === sub.index;
-                        const queued = video.queuedIndex === sub.index;
-                        const busy =
-                          video.translatingIndex !== undefined ||
-                          video.queuedIndex !== undefined ||
-                          video.translatingSrt !== undefined ||
-                          video.queuedSrt !== undefined;
-                        const complete =
-                          !!st && st.total > 0 && st.done >= st.total;
-                        const partial =
-                          !!st &&
-                          st.total > 0 &&
-                          st.done > 0 &&
-                          st.done < st.total;
-                        const image = !sub.isText;
-                        const canOcr = image && video.info!.ocrAvailable;
-                        const blockedImage = image && !video.info!.ocrAvailable;
-                        return (
-                          <li key={sub.index}>
-                            <div className="result-info">
-                              <span className="result-title">
-                                {sub.isDefault && (
-                                  <span className="badge">
-                                    {t("badgeDefault")}
-                                  </span>
-                                )}
-                                {sub.isForced && (
-                                  <span className="badge">
-                                    {t("badgeForced")}
-                                  </span>
-                                )}
-                                {image && (
-                                  <span className="badge badge-img">
-                                    {t("badgeImage")}
-                                  </span>
-                                )}
-                                {sub.title || t("trackN", { index: sub.index })} ·{" "}
-                                {sub.language}
-                              </span>
-                              <span className="muted">
-                                {sub.codec}
-                                {canOcr && t("imageWillOcr")}
-                                {blockedImage && t("imageOcrUnavailable")}
-                              </span>
-                            </div>
-                            <div className="btn-group">
-                              {/* Texto → extração direta (ffmpeg → .srt). */}
-                              {!image && (
-                                <button
-                                  className="ghost sm"
-                                  disabled={video.extractingIndex === sub.index}
-                                  onClick={() => extractEmbedded(video, sub)}
-                                >
-                                  {video.extractingIndex === sub.index
-                                    ? t("extracting")
-                                    : t("extractSrt")}
-                                </button>
-                              )}
-                              {/* Imagem → OCR na língua da própria faixa (sem
-                                  traduzir), produz "<nome>.<idioma>.srt". */}
-                              {canOcr && (
-                                <button
-                                  className="ghost sm"
-                                  disabled={busy}
-                                  title={t("extractOcrTitle")}
-                                  onClick={() => ocrExtract(video, sub)}
-                                >
-                                  {video.extractingIndex === sub.index
-                                    ? t("extracting")
-                                    : t("extractOcr")}
-                                </button>
-                              )}
-                              <button
-                                className={`sm ${partial ? "continue" : "primary"}`}
-                                title={
-                                  blockedImage
-                                    ? t("translateImageBlockedTitle")
-                                    : aiReady
-                                      ? t("translateTrackTitle", {
-                                          lang: targetLabel,
-                                          provider: settings.translationProvider,
-                                          ocr: image ? t("viaOcrSuffix") : "",
-                                        })
-                                      : t("translateEngineTitle")
-                                }
-                                disabled={
-                                  blockedImage || !aiReady || complete || busy
-                                }
-                                onClick={() => aiTranslate(video, sub)}
-                              >
-                                {blockedImage
-                                  ? t("requiresOcr")
-                                  : queued
-                                    ? t("inQueue")
-                                    : translating
-                                      ? t("processing")
-                                      : complete
-                                        ? t("translated")
-                                        : partial
-                                          ? t("continueProgress", {
-                                              done: st!.done,
-                                              total: st!.total,
-                                            })
-                                          : t("translateArrow", {
-                                              prefix: image
-                                                ? t("ocrAndTranslate")
-                                                : t("translate"),
-                                              code: settings.language.toUpperCase(),
-                                            })}
-                              </button>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                )}
-
-                {video.info &&
-                  video.info.external.length > 0 &&
-                  (() => {
-                    const targetKey = langKey(settings.language);
-                    // Já existe alguma .srt no idioma alvo? (então nada a traduzir)
-                    const hasTargetSrt = video.info.external.some(
-                      (s) => s.language && langKey(s.language) === targetKey,
-                    );
-                    const videoBusy =
-                      video.translatingIndex !== undefined ||
-                      video.queuedIndex !== undefined ||
-                      video.translatingSrt !== undefined ||
-                      video.queuedSrt !== undefined;
-                    return (
-                      <div className="embedded">
-                        <p className="section-label">{t("externalTitle")}</p>
-                        <ul className="results">
-                          {video.info.external.map((srt) => {
-                            const isTarget =
-                              !!srt.language &&
-                              langKey(srt.language) === targetKey;
-                            const translatingThis =
-                              video.translatingSrt === srt.path;
-                            const queuedThis = video.queuedSrt === srt.path;
-                            return (
-                              <li key={srt.path}>
-                                <div className="result-info">
-                                  <span className="result-title">
-                                    {srt.language && (
-                                      <span className="badge">
-                                        {srt.language.toUpperCase()}
-                                      </span>
-                                    )}
-                                    {srt.name}
-                                  </span>
-                                  <span className="muted">
-                                    {fileSize(srt.size)}
-                                  </span>
-                                </div>
-                                <div className="btn-group">
-                                  {!isTarget && (
-                                    <button
-                                      className="primary sm"
-                                      disabled={
-                                        hasTargetSrt || !aiReady || videoBusy
-                                      }
-                                      title={
-                                        hasTargetSrt
-                                          ? t("hasTargetTitle", {
-                                              lang: targetLabel,
-                                            })
-                                          : aiReady
-                                            ? t("translateThisTitle", {
-                                                lang: targetLabel,
-                                              })
-                                            : t("translateEngineHint")
-                                      }
-                                      onClick={() => aiTranslateSrt(video, srt)}
-                                    >
-                                      {queuedThis
-                                        ? t("inQueue")
-                                        : translatingThis
-                                          ? t("translating")
-                                          : t("translateShortArrow", {
-                                              code: settings.language.toUpperCase(),
-                                            })}
-                                    </button>
-                                  )}
-                                  <button
-                                    className="ghost sm"
-                                    title={t("openFolderTitle")}
-                                    onClick={() =>
-                                      api.openExternal(fileUrl(folderOf(srt.path)))
-                                    }
-                                  >
-                                    {t("openFolder")}
-                                  </button>
-                                </div>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    );
-                  })()}
-
-                {(video.translatingIndex !== undefined ||
-                  video.translatingSrt !== undefined) && (
-                  <div className="progress">
-                    <div className="progress-head">
+          <section className="list">
+            {videos.map((video) => (
+              <article
+                className={`card ${watchOf(video.path)?.watched ? "watched" : ""}`}
+                key={video.id}
+              >
+                <Preview path={video.path} title={t("previewTitle")} />
+                <div className="card-body">
+                  <div className="card-head">
+                    <div className="card-meta">
+                      <strong title={video.path}>{video.name}</strong>
                       <span className="muted">
-                        {video.translatePhase === "ocr"
-                          ? t("ocrPhase")
-                          : settings.translationProvider === "azure"
-                            ? t("translatingAzure")
-                            : settings.translationProvider === "apple"
-                              ? t("translatingApple")
-                              : t("translatingOllama")}
-                        <strong>
-                          {video.translateDone ?? 0}/{video.translateTotal ?? 0}
-                        </strong>{" "}
-                        {t("linesWord")}
+                        {video.status === "analyzing" && t("computingHash")}
+                        {video.status === "error" &&
+                          t("errorPrefix", { msg: video.error ?? "" })}
+                        {video.info &&
+                          `${formatSize(video.info.size)} · hash ${video.info.hash}`}
+                        {watchOf(video.path)?.watched && ` · ✔ ${t("watched")}`}
+                        {!!watchOf(video.path)?.positionSec &&
+                          ` · ⏱ ${t("stoppedAt", {
+                            time: fmtTime(watchOf(video.path)!.positionSec),
+                            total: fmtTime(watchOf(video.path)!.durationSec),
+                          })}`}
                       </span>
-                      <button
-                        className="ghost sm"
-                        onClick={() => cancelTranslate(video)}
-                      >
-                        {t("cancel")}
-                      </button>
                     </div>
-                    <div className="progress-track">
-                      <div
-                        className="progress-fill"
-                        style={{
-                          width: video.translateTotal
-                            ? `${Math.round(((video.translateDone ?? 0) / video.translateTotal) * 100)}%`
-                            : "0%",
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {video.info && !video.info.ffmpegAvailable && (
-                  <p className="muted embedded-hint">{t("ffmpegHint")}</p>
-                )}
-
-                {video.savedPath && (
-                  <p className="ok">
-                    {t("savedTo", { path: video.savedPath })}
-                  </p>
-                )}
-                {video.message && <p className="warn">{video.message}</p>}
-
-                {video.results && video.results.length > 0 && (
-                  <ul className="results">
-                    {video.results.map((r) => (
-                      <li key={r.fileId}>
-                        <div className="result-info">
-                          <span className="result-title">
-                            {r.fromHashMatch && (
-                              <span className="badge">{t("badgeSync")}</span>
-                            )}
-                            {r.release || r.fileName}
-                          </span>
-                          <span className="muted">
-                            {t("downloadsCount", {
-                              lang: r.language,
-                              n: r.downloadCount.toLocaleString(
-                                settings.uiLanguage,
-                              ),
-                            })}
-                            {r.ratings ? ` · ⭐ ${r.ratings}` : ""}
-                          </span>
-                        </div>
+                    <div className="card-head-actions">
+                      {watchFolderOf(roots, video.path) && (
                         <button
                           className="ghost sm"
-                          disabled={video.downloadingId === r.fileId}
-                          onClick={() => download(video, r)}
+                          onClick={() =>
+                            void setWatched(video, !watchOf(video.path)?.watched)
+                          }
                         >
-                          {video.downloadingId === r.fileId
-                            ? t("downloading")
-                            : t("download")}
+                          {watchOf(video.path)?.watched
+                            ? t("forgetWatched")
+                            : `✔ ${t("markWatched")}`}
                         </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                      )}
+                      <button
+                        className="ghost sm"
+                        disabled={!video.info || castPickerFor === video.id}
+                        title={t("playOnTvTitle")}
+                        onClick={() => openCastPicker(video)}
+                      >
+                        📺 {t("playOnTv")}
+                      </button>
+                      <button
+                        className="primary sm"
+                        disabled={video.status !== "ready" || video.searching}
+                        onClick={() => search(video)}
+                      >
+                        {video.searching ? t("searching") : t("searchOpenSubtitles")}
+                      </button>
+                      <button
+                        className="ghost sm remove-btn"
+                        title={t("removeFromList")}
+                        onClick={() => removeVideo(video)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  {castPickerFor === video.id && video.info && (
+                    <div className="cast-picker">
+                      <span className="section-label">📺 {t("playOnTv")}</span>
+                      {castDiscovering ? (
+                        <span className="muted">{t("searchingDevices")}</span>
+                      ) : castDevices.length === 0 ? (
+                        <span className="muted">{t("noTvFound")}</span>
+                      ) : (
+                        <div className="cast-picker-row">
+                          <label>
+                            {t("device")}
+                            <select
+                              value={pickDevice}
+                              onChange={(e) => setPickDevice(e.target.value)}
+                            >
+                              {castDevices.map((d) => (
+                                <option key={`${d.protocol}:${d.id}`} value={d.id}>
+                                  {d.protocol === "dlna" ? "📡" : "📺"} {d.name}
+                                  {d.model ? ` (${d.model})` : ""}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            {t("subtitle")}
+                            <select
+                              value={pickSub}
+                              onChange={(e) => setPickSub(e.target.value)}
+                            >
+                              <option value="">{t("noSubtitle")}</option>
+                              {video.info.external.map((s: ExternalSubtitle) => (
+                                <option key={s.path} value={s.path}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          {!!watchOf(video.path)?.positionSec && (
+                            <button
+                              className="primary sm"
+                              disabled={!pickDevice}
+                              onClick={() =>
+                                startCast(video, watchOf(video.path)!.positionSec)
+                              }
+                            >
+                              ▶{" "}
+                              {t("continueFrom", {
+                                time: fmtTime(watchOf(video.path)!.positionSec),
+                              })}
+                            </button>
+                          )}
+                          <button
+                            className={
+                              watchOf(video.path)?.positionSec
+                                ? "ghost sm"
+                                : "primary sm"
+                            }
+                            disabled={!pickDevice}
+                            onClick={() => startCast(video)}
+                          >
+                            {watchOf(video.path)?.positionSec
+                              ? t("fromBeginning")
+                              : `▶ ${t("play")}`}
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        className="ghost sm"
+                        onClick={() => setCastPickerFor(null)}
+                      >
+                        {t("close")}
+                      </button>
+                    </div>
+                  )}
+
+                  {video.info && video.info.embedded.length > 0 && (
+                    <div className="embedded">
+                      <p className="section-label">{t("embeddedTitle")}</p>
+                      <ul className="results">
+                        {video.info.embedded.map((sub) => {
+                          const st = video.translations?.[sub.index];
+                          const translating =
+                            video.translatingIndex === sub.index;
+                          const queued = video.queuedIndex === sub.index;
+                          const busy =
+                            video.translatingIndex !== undefined ||
+                            video.queuedIndex !== undefined ||
+                            video.translatingSrt !== undefined ||
+                            video.queuedSrt !== undefined;
+                          const complete =
+                            !!st && st.total > 0 && st.done >= st.total;
+                          const partial =
+                            !!st &&
+                            st.total > 0 &&
+                            st.done > 0 &&
+                            st.done < st.total;
+                          const image = !sub.isText;
+                          const canOcr = image && video.info!.ocrAvailable;
+                          const blockedImage = image && !video.info!.ocrAvailable;
+                          return (
+                            <li key={sub.index}>
+                              <div className="result-info">
+                                <span className="result-title">
+                                  {sub.isDefault && (
+                                    <span className="badge">
+                                      {t("badgeDefault")}
+                                    </span>
+                                  )}
+                                  {sub.isForced && (
+                                    <span className="badge">
+                                      {t("badgeForced")}
+                                    </span>
+                                  )}
+                                  {image && (
+                                    <span className="badge badge-img">
+                                      {t("badgeImage")}
+                                    </span>
+                                  )}
+                                  {sub.title || t("trackN", { index: sub.index })} ·{" "}
+                                  {sub.language}
+                                </span>
+                                <span className="muted">
+                                  {sub.codec}
+                                  {canOcr && t("imageWillOcr")}
+                                  {blockedImage && t("imageOcrUnavailable")}
+                                </span>
+                              </div>
+                              <div className="btn-group">
+                                {/* Texto → extração direta (ffmpeg → .srt). */}
+                                {!image && (
+                                  <button
+                                    className="ghost sm"
+                                    disabled={video.extractingIndex === sub.index}
+                                    onClick={() => extractEmbedded(video, sub)}
+                                  >
+                                    {video.extractingIndex === sub.index
+                                      ? t("extracting")
+                                      : t("extractSrt")}
+                                  </button>
+                                )}
+                                {/* Imagem → OCR na língua da própria faixa (sem
+                                    traduzir), produz "<nome>.<idioma>.srt". */}
+                                {canOcr && (
+                                  <button
+                                    className="ghost sm"
+                                    disabled={busy}
+                                    title={t("extractOcrTitle")}
+                                    onClick={() => ocrExtract(video, sub)}
+                                  >
+                                    {video.extractingIndex === sub.index
+                                      ? t("extracting")
+                                      : t("extractOcr")}
+                                  </button>
+                                )}
+                                <button
+                                  className={`sm ${partial ? "continue" : "primary"}`}
+                                  title={
+                                    blockedImage
+                                      ? t("translateImageBlockedTitle")
+                                      : aiReady
+                                        ? t("translateTrackTitle", {
+                                            lang: targetLabel,
+                                            provider: settings.translationProvider,
+                                            ocr: image ? t("viaOcrSuffix") : "",
+                                          })
+                                        : t("translateEngineTitle")
+                                  }
+                                  disabled={
+                                    blockedImage || !aiReady || complete || busy
+                                  }
+                                  onClick={() => aiTranslate(video, sub)}
+                                >
+                                  {blockedImage
+                                    ? t("requiresOcr")
+                                    : queued
+                                      ? t("inQueue")
+                                      : translating
+                                        ? t("processing")
+                                        : complete
+                                          ? t("translated")
+                                          : partial
+                                            ? t("continueProgress", {
+                                                done: st!.done,
+                                                total: st!.total,
+                                              })
+                                            : t("translateArrow", {
+                                                prefix: image
+                                                  ? t("ocrAndTranslate")
+                                                  : t("translate"),
+                                                code: settings.language.toUpperCase(),
+                                              })}
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
+
+                  {video.info &&
+                    video.info.external.length > 0 &&
+                    (() => {
+                      const targetKey = langKey(settings.language);
+                      // Já existe alguma .srt no idioma alvo? (então nada a traduzir)
+                      const hasTargetSrt = video.info.external.some(
+                        (s) => s.language && langKey(s.language) === targetKey,
+                      );
+                      const videoBusy =
+                        video.translatingIndex !== undefined ||
+                        video.queuedIndex !== undefined ||
+                        video.translatingSrt !== undefined ||
+                        video.queuedSrt !== undefined;
+                      return (
+                        <div className="embedded">
+                          <p className="section-label">{t("externalTitle")}</p>
+                          <ul className="results">
+                            {video.info.external.map((srt) => {
+                              const isTarget =
+                                !!srt.language &&
+                                langKey(srt.language) === targetKey;
+                              const translatingThis =
+                                video.translatingSrt === srt.path;
+                              const queuedThis = video.queuedSrt === srt.path;
+                              return (
+                                <li key={srt.path}>
+                                  <div className="result-info">
+                                    <span className="result-title">
+                                      {srt.language && (
+                                        <span className="badge">
+                                          {srt.language.toUpperCase()}
+                                        </span>
+                                      )}
+                                      {srt.name}
+                                    </span>
+                                    <span className="muted">
+                                      {fileSize(srt.size)}
+                                    </span>
+                                  </div>
+                                  <div className="btn-group">
+                                    {!isTarget && (
+                                      <button
+                                        className="primary sm"
+                                        disabled={
+                                          hasTargetSrt || !aiReady || videoBusy
+                                        }
+                                        title={
+                                          hasTargetSrt
+                                            ? t("hasTargetTitle", {
+                                                lang: targetLabel,
+                                              })
+                                            : aiReady
+                                              ? t("translateThisTitle", {
+                                                  lang: targetLabel,
+                                                })
+                                              : t("translateEngineHint")
+                                        }
+                                        onClick={() => aiTranslateSrt(video, srt)}
+                                      >
+                                        {queuedThis
+                                          ? t("inQueue")
+                                          : translatingThis
+                                            ? t("translating")
+                                            : t("translateShortArrow", {
+                                                code: settings.language.toUpperCase(),
+                                              })}
+                                      </button>
+                                    )}
+                                    <button
+                                      className="ghost sm"
+                                      title={t("openFolderTitle")}
+                                      onClick={() =>
+                                        api.openExternal(fileUrl(folderOf(srt.path)))
+                                      }
+                                    >
+                                      {t("openFolder")}
+                                    </button>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      );
+                    })()}
+
+                  {(video.translatingIndex !== undefined ||
+                    video.translatingSrt !== undefined) && (
+                    <div className="progress">
+                      <div className="progress-head">
+                        <span className="muted">
+                          {video.translatePhase === "ocr"
+                            ? t("ocrPhase")
+                            : settings.translationProvider === "azure"
+                              ? t("translatingAzure")
+                              : settings.translationProvider === "apple"
+                                ? t("translatingApple")
+                                : t("translatingOllama")}
+                          <strong>
+                            {video.translateDone ?? 0}/{video.translateTotal ?? 0}
+                          </strong>{" "}
+                          {t("linesWord")}
+                        </span>
+                        <button
+                          className="ghost sm"
+                          onClick={() => cancelTranslate(video)}
+                        >
+                          {t("cancel")}
+                        </button>
+                      </div>
+                      <div className="progress-track">
+                        <div
+                          className="progress-fill"
+                          style={{
+                            width: video.translateTotal
+                              ? `${Math.round(((video.translateDone ?? 0) / video.translateTotal) * 100)}%`
+                              : "0%",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {video.info && !video.info.ffmpegAvailable && (
+                    <p className="muted embedded-hint">{t("ffmpegHint")}</p>
+                  )}
+
+                  {video.savedPath && (
+                    <p className="ok">
+                      {t("savedTo", { path: video.savedPath })}
+                    </p>
+                  )}
+                  {video.message && <p className="warn">{video.message}</p>}
+
+                  {video.results && video.results.length > 0 && (
+                    <ul className="results">
+                      {video.results.map((r) => (
+                        <li key={r.fileId}>
+                          <div className="result-info">
+                            <span className="result-title">
+                              {r.fromHashMatch && (
+                                <span className="badge">{t("badgeSync")}</span>
+                              )}
+                              {r.release || r.fileName}
+                            </span>
+                            <span className="muted">
+                              {t("downloadsCount", {
+                                lang: r.language,
+                                n: r.downloadCount.toLocaleString(
+                                  settings.uiLanguage,
+                                ),
+                              })}
+                              {r.ratings ? ` · ⭐ ${r.ratings}` : ""}
+                            </span>
+                          </div>
+                          <button
+                            className="ghost sm"
+                            disabled={video.downloadingId === r.fileId}
+                            onClick={() => download(video, r)}
+                          >
+                            {video.downloadingId === r.fileId
+                              ? t("downloading")
+                              : t("download")}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </article>
             ))}
           </section>

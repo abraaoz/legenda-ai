@@ -11,6 +11,7 @@ import type {
   SearchArgs,
   TranslateProgress
 } from '../shared/types'
+import type { WatchFiles } from '../shared/watch'
 
 // Assinantes do progresso de tradução (o App se inscreve para atualizar os cards).
 type ProgressListener = (p: TranslateProgress) => void
@@ -39,6 +40,15 @@ export function onCastStatus(listener: CastListener): () => void {
   return () => castListeners.delete(listener)
 }
 
+// Assinantes do "continuar assistindo" (o `.legendaai` de uma pasta mudou).
+type WatchListener = (folder: string, files: WatchFiles) => void
+const watchListeners = new Set<WatchListener>()
+
+export function onWatchChanged(listener: WatchListener): () => void {
+  watchListeners.add(listener)
+  return () => watchListeners.delete(listener)
+}
+
 // Conecta o RPC tipado com o processo Bun e recebe as mensagens de progresso e log.
 // maxRequestTime alto: operações como abrir o diálogo (o usuário demora a
 // escolher) e a tradução por IA levam mais que o timeout padrão (~1s).
@@ -55,6 +65,9 @@ const rpc = Electroview.defineRPC<LegendaRPC>({
       },
       castStatus: (status) => {
         for (const listener of castListeners) listener(status)
+      },
+      watchChanged: ({ folder, files }) => {
+        for (const listener of watchListeners) listener(folder, files)
       }
     }
   }
@@ -67,6 +80,7 @@ export const api = {
   selectFolder: () => call.selectFolder({}),
   listVideosInFolder: (dir: string) => call.listVideosInFolder({ dir }),
   pathExists: (path: string) => call.pathExists({ path }),
+  previewFor: (path: string) => call.previewFor({ path }),
   analyzeVideo: (path: string) => call.analyzeVideo({ path }),
   ocrExtractEmbedded: (path: string, index: number, language: string) =>
     call.ocrExtractEmbedded({ path, index, language }),
@@ -92,6 +106,10 @@ export const api = {
   getLogBuffer: () => call.getLogBuffer({}),
   castDiscover: () => call.castDiscover({}),
   castStart: (args: CastStartArgs) => call.castStart(args),
+  castStartQueue: (items: CastStartArgs[]) => call.castStartQueue({ items }),
+  readWatch: (folder: string) => call.readWatch({ folder }),
+  setWatched: (folder: string, key: string, watched: boolean) =>
+    call.setWatched({ folder, key, watched }),
   castControl: (action: 'play' | 'pause' | 'stop' | 'seek', seconds?: number) =>
     call.castControl({ action, seconds })
 }

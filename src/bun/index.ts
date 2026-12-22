@@ -1,14 +1,17 @@
 import { ApplicationMenu, BrowserView, BrowserWindow, Updater, Utils } from 'electrobun/bun'
 import type { LegendaRPC } from '../shared/rpc'
 import type { AppSettings, CastPlaybackStatus, LogEntry } from '../shared/types'
-import { castControl, castDiscover, castStart, setCastStatusSink } from './lib/cast/manager'
+import type { WatchFiles } from '../shared/watch'
+import { castControl, castDiscover, castStart, castStartQueue, setCastStatusSink } from './lib/cast/manager'
 import { checkDependencies } from './lib/dependencies'
 import { findExternalSubtitles, listVideosInFolder } from './lib/files'
 import { extractEmbedded } from './lib/ffmpeg'
 import { saveFileDialog } from './lib/savedialog'
 import { getLogBuffer, loge, logi, setLogSink } from './lib/logger'
 import { ocrImageToSrt } from './lib/ocr'
+import { forgetWatched, markWatched, readWatch, setWatchSink } from './lib/watch'
 import { listModels } from './lib/ollama'
+import { previewFor } from './lib/preview'
 import {
   analyzeVideo,
   downloadSubtitle,
@@ -35,6 +38,7 @@ type MessageSender = {
     translateProgress: (p: ProgressMsg) => void
     log: (e: LogEntry) => void
     castStatus: (s: CastPlaybackStatus) => void
+    watchChanged: (w: { folder: string; files: WatchFiles }) => void
   }
 }
 function messenger(): MessageSender['send'] | undefined {
@@ -114,6 +118,7 @@ const rpc = BrowserView.defineRPC<LegendaRPC>({
         return { ok: true, videos: await listVideosInFolder(dir) }
       }),
       pathExists: logged('pathExists', ({ path }) => Bun.file(path).exists()),
+      previewFor: ({ path }) => previewFor(path), // sem log: uma linha por card
       analyzeVideo: logged('analyzeVideo', ({ path }) => analyzeVideo(path)),
       searchSubtitles: logged('searchSubtitles', async ({ video, language }) => {
         const { apiKey } = await getSettings()
@@ -163,8 +168,17 @@ const rpc = BrowserView.defineRPC<LegendaRPC>({
         await castStart(args)
         return true
       }),
+      castStartQueue: logged('castStartQueue', async ({ items }) => {
+        await castStartQueue(items)
+        return true
+      }),
       castControl: logged('castControl', async ({ action, seconds }) => {
         await castControl(action, seconds)
+        return true
+      }),
+      readWatch: logged('readWatch', ({ folder }) => readWatch(folder)),
+      setWatched: logged('setWatched', async ({ folder, key, watched }) => {
+        await (watched ? markWatched(folder, key) : forgetWatched(folder, key))
         return true
       }),
       aiTranslateEmbedded: logged(
@@ -282,6 +296,8 @@ setLogSink((entry) => messenger()?.log(entry))
 
 // Estado de reprodução na TV (Chromecast) → empurra pra UI.
 setCastStatusSink((s) => messenger()?.castStatus(s))
+// "Continuar assistindo": cada gravação do .legendaai → atualiza os cards.
+setWatchSink((folder, files) => messenger()?.watchChanged({ folder, files }))
 
 // Auto-update (Electrobun): o menu "Buscar atualizações…" checa o release mais
 // novo no GitHub (release.baseUrl), baixa e aplica reiniciando. Cada mudança de

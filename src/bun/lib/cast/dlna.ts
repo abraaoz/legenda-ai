@@ -48,6 +48,9 @@ export interface DlnaMedia {
   durationSec: number
   subtitleUrl?: string
   subtitleLang?: string
+  /** Data do arquivo (epoch ms) → `dc:date` no DIDL. Sem isto a Samsung mostra
+   * 31/12/1969 (o epoch). */
+  dateMs?: number
 }
 
 /** protocolInfo do <res>. Sempre byte-seek (OP=01) — inclusive o transcode, que
@@ -70,6 +73,13 @@ function buildDidl(media: DlnaMedia): string {
       `<sec:CaptionInfoEx sec:type="srt">${u}</sec:CaptionInfoEx>` +
       `<sec:CaptionInfo sec:type="srt">${u}</sec:CaptionInfo>`
   }
+  // Data (dc:date): sem ela a Samsung mostra 31/12/1969 (o epoch 0). Só inclui
+  // se for plausível (1970..2100) — evita lixo de um mtime inválido.
+  let date = ''
+  if (media.dateMs && media.dateMs > 0 && media.dateMs < 4102444800000) {
+    const iso = new Date(media.dateMs).toISOString().slice(0, 10) // YYYY-MM-DD
+    date = `<dc:date>${iso}</dc:date>`
+  }
   const didl =
     `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" ` +
     `xmlns:dc="http://purl.org/dc/elements/1.1/" ` +
@@ -77,6 +87,7 @@ function buildDidl(media: DlnaMedia): string {
     `xmlns:sec="http://www.sec.co.kr/">` +
     `<item id="0" parentID="-1" restricted="1">` +
     `<dc:title>${xmlEscape(media.title)}</dc:title>` +
+    date +
     `<upnp:class>object.item.videoItem</upnp:class>` +
     caption +
     `<res protocolInfo="${protocolInfo(media.contentType, media.transcode)}"${dur}>${xmlEscape(media.contentUrl)}</res>` +

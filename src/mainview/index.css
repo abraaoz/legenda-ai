@@ -219,10 +219,62 @@ body {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Prévia sem som, sempre no lado esquerdo do card. */
+.preview {
+  position: relative;
+  flex: 0 0 220px;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000;
+}
+
+.preview video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: pointer;
+}
+
+.preview-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  color: #fff;
+  text-shadow: 0 1px 6px #000;
+  pointer-events: none; /* o clique é do vídeo */
+}
+
+.preview input {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  width: calc(100% - 16px);
+  margin: 0;
+}
+
+/* Já assistido: esmaecido, sem mudar ao passar o mouse. */
+.card.watched {
+  opacity: 0.45;
 }
 
 .card-head {
   display: flex;
+  flex-wrap: wrap; /* sem espaço, os botões descem em vez de espremer o nome */
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -246,6 +298,7 @@ body {
 }
 
 .card-meta {
+  flex: 1 1 360px;
   display: flex;
   flex-direction: column;
   gap: 4px;

@@ -108,6 +108,8 @@ export interface CastMedia {
   title?: string
   /** Duração total em segundos (ajuda a barra na TV, útil no modo transcode). */
   durationSec?: number
+  /** Começa deste ponto (segundos). */
+  startSec?: number
   /** URL da legenda em VTT (opcional). */
   subtitleUrl?: string
   subtitleLang?: string
@@ -244,7 +246,7 @@ export class CastConnection {
       metadata: { metadataType: 0, title: media.title ?? '' }
     }
     if (media.durationSec && media.durationSec > 0) info.duration = media.durationSec
-    const req: Record<string, unknown> = { type: 'LOAD', media: info, autoplay: true, currentTime: 0 }
+    const req: Record<string, unknown> = { type: 'LOAD', media: info, autoplay: true, currentTime: media.startSec ?? 0 }
     if (media.subtitleUrl) {
       info.tracks = [
         {
