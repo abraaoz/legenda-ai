@@ -1,6 +1,7 @@
 // Orquestra o "Tocar na TV": descoberta + servidor de mídia + conexão CASTV2.
 // Mantém UMA sessão ativa por vez (trocar de vídeo/TV encerra a anterior).
 
+import { msg } from '../messages'
 import type { CastDevice, CastPlaybackStatus, CastStartArgs } from '../../../shared/types'
 import { WATCHED_FRACTION, watchKey } from '../../../shared/watch'
 import { resolveBinary } from '../ffmpeg'
@@ -115,7 +116,7 @@ async function flushProgress(): Promise<void> {
     await saveProgress(folder, key, lastPos, lastDuration)
   } catch (err) {
     // pasta só-leitura ou drive ejetado: não atrapalha a reprodução
-    logw(`Não consegui gravar o progresso em ${folder}: ${(err as Error).message || String(err)}`)
+    logw(msg('progressSaveFailed', { folder, err: (err as Error).message || String(err) }))
   }
 }
 
@@ -141,9 +142,9 @@ function onPlaybackSample(state: string, currentTime: number, duration: number):
   if (!advancing && qIndex >= 0 && qIndex + 1 < queue.length) {
     advancing = true
     qIndex++
-    logi(`Cast: playlist — tocando ${qIndex + 1}/${queue.length}`)
+    logi(msg('castQueueItem', { n: qIndex + 1, total: queue.length }))
     playItem(queue[qIndex])
-      .catch((err) => loge(`Cast: a playlist parou: ${(err as Error).message}`))
+      .catch((err) => loge(msg('castQueueStopped', { err: (err as Error).message })))
       .finally(() => {
         advancing = false
       })
@@ -175,7 +176,7 @@ async function playItem(args: CastStartArgs): Promise<void> {
   const probe = await probeVideo(args.videoPath)
   lastDuration = probe.durationSec
   const ip = await localIp(args.deviceHost)
-  logi(`Cast: servindo mídia em ${ip} para "${args.deviceName}" (${args.protocol})`)
+  logi(msg('castServing', { ip, device: args.deviceName, protocol: args.protocol }))
   const onClose = (): void =>
     statusSink?.({ device: deviceName, playerState: 'STOPPED', currentTime: 0, duration: 0 })
 
@@ -196,7 +197,7 @@ export async function castStartQueue(items: CastStartArgs[]): Promise<void> {
   queue = items
   qIndex = 0
   advancing = false
-  logi(`Cast: playlist de ${items.length} vídeo(s) — tocando 1/${items.length}`)
+  logi(msg('castQueueStart', { total: items.length }))
   return playItem(queue[0])
 }
 
@@ -246,10 +247,10 @@ async function startDlna(args: CastStartArgs, probe: Probe, ip: string, onClose:
     for (let tries = 0; args.startSec && tries < 3 && conn === dc; tries++) {
       try {
         await dc.seek(args.startSec)
-        logi(`Cast: continuando de ${Math.floor(args.startSec / 60)}min ${Math.floor(args.startSec % 60)}s`)
+        logi(msg('castResuming', { min: Math.floor(args.startSec / 60), sec: Math.floor(args.startSec % 60) }))
         break
       } catch (err) {
-        logw(`Cast: a TV recusou o salto: ${(err as Error).message}`)
+        logw(msg('castSeekRefused', { err: (err as Error).message }))
         await Bun.sleep(1000)
       }
     }
@@ -269,7 +270,7 @@ async function startDlna(args: CastStartArgs, probe: Probe, ip: string, onClose:
   // Margem generosa: melhor esperar num fracasso (raro) do que converter à toa
   // um arquivo grande que só demorou a bufferizar na rede.
   if (await waitForPlayback(() => ({ state: curState, t: curT }), 20000)) {
-    logi(`Cast: reproduzindo "${args.title}"${server.subtitleUrl ? ' com legenda' : ''} em "${args.deviceName}" (DLNA, direct-play)`)
+    logi(playingMsg(args, 'DLNA, direct-play'))
     await resume()
     return
   }
@@ -278,26 +279,26 @@ async function startDlna(args: CastStartArgs, probe: Probe, ip: string, onClose:
   // 2) A TV NÃO reproduziu o formato original → converter (raro). Pré-transcode
   //    do arquivo inteiro, com progresso; depois serve por byte-range.
   logi(
-    `Cast: a TV não reproduziu ${probe.video}/${probe.audio} ${probe.channels}ch no formato original — convertendo o vídeo (pode demorar)…`
+    msg('castConverting', { video: probe.video, audio: probe.audio, ch: probe.channels })
   )
   server.stop()
   server = null
   const ffmpegPath = (await resolveBinary('ffmpeg')) ?? undefined
-  if (!ffmpegPath) throw new Error('A TV não reproduz este vídeo e o ffmpeg não foi encontrado para convertê-lo.')
+  if (!ffmpegPath) throw new Error(msg('castNeedsFfmpegTv'))
   let lastPct = -5
   dlnaTmp = new DlnaPreTranscode(ffmpegPath, args.videoPath, probe.durationSec, (frac) => {
     const pct = Math.floor(frac * 100)
     if (pct >= lastPct + 5) {
       lastPct = pct
-      logi(`Cast: convertendo para a TV… ${pct}%`)
+      logi(msg('castConvertPct', { pct }))
       statusSink?.({ device: deviceName, playerState: 'BUFFERING', currentTime: 0, duration: probe.durationSec })
     }
   })
   const tmp = dlnaTmp
   const ok = await dlnaTmp.done
   if (dlnaTmp !== tmp || conn !== dc) return // cancelado durante a conversão
-  if (!ok) throw new Error('Falha ao converter o vídeo para a TV.')
-  logi('Cast: conversão concluída — iniciando reprodução.')
+  if (!ok) throw new Error(msg('castConvertFailed'))
+  logi(msg('castConverted'))
   server = startCastServer({
     ip,
     videoPath: dlnaTmp.file,
@@ -307,7 +308,7 @@ async function startDlna(args: CastStartArgs, probe: Probe, ip: string, onClose:
     mode: 'dlna'
   })
   await load(server.videoUrl, server.contentType, true)
-  logi(`Cast: reproduzindo "${args.title}"${server.subtitleUrl ? ' com legenda' : ''} em "${args.deviceName}" (DLNA, convertido)`)
+  logi(playingMsg(args, 'DLNA, transcode'))
   if (await waitForPlayback(() => ({ state: curState, t: curT }), 20000)) await resume()
 }
 
@@ -316,9 +317,9 @@ async function startChromecast(args: CastStartArgs, probe: Probe, ip: string, on
   const transcode = needsTranscodeChromecast(probe)
   const ffmpegPath = transcode ? ((await resolveBinary('ffmpeg')) ?? undefined) : undefined
   if (transcode && !ffmpegPath)
-    throw new Error('Vídeo incompatível com o Chromecast e ffmpeg não encontrado para transcodar.')
+    throw new Error(msg('castNeedsFfmpeg'))
   if (transcode)
-    logi(`Cast: vídeo ${probe.video}/${probe.audio} ${probe.channels}ch — transcodando pra H.264/AAC (HW)`)
+    logi(msg('castTranscoding', { video: probe.video, audio: probe.audio, ch: probe.channels }))
 
   server = startCastServer({
     ip,
@@ -358,9 +359,7 @@ async function startChromecast(args: CastStartArgs, probe: Probe, ip: string, on
     subtitleLabel: args.subtitleLabel
   })
   if (conn === cc) startTracking()
-  logi(
-    `Cast: reproduzindo "${args.title}"${server.subtitleUrl ? ' com legenda' : ''}${transcode ? ' (transcode)' : ''} em "${args.deviceName}"`
-  )
+  logi(playingMsg(args, transcode ? 'Chromecast, transcode' : 'Chromecast, direct-play'))
 }
 
 export async function castControl(action: 'play' | 'pause' | 'stop' | 'seek', seconds = 0): Promise<void> {
@@ -371,8 +370,17 @@ export async function castControl(action: 'play' | 'pause' | 'stop' | 'seek', se
     else if (action === 'seek') await conn.seek(seconds)
     else if (action === 'stop') await castStop()
   } catch (err) {
-    loge(`Cast: falha no comando ${action}: ${(err as Error).message}`)
+    loge(msg('castCommandFailed', { action, err: (err as Error).message }))
   }
+}
+
+/** Linha de log "reproduzindo…", com ou sem legenda. */
+function playingMsg(args: CastStartArgs, mode: string): string {
+  return msg(server?.subtitleUrl ? 'castPlayingSub' : 'castPlaying', {
+    title: args.title,
+    device: args.deviceName,
+    mode
+  })
 }
 
 /** Para TUDO (incl. a fila) — é o stop "do usuário". */

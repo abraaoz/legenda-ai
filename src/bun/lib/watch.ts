@@ -1,6 +1,7 @@
 // Persistência do "continuar assistindo": um `.legendaai` (JSON) dentro de cada
 // pasta selecionada, pra acompanhar a pasta se o drive for pra outra máquina.
 
+import { msg } from './messages'
 import type { WatchFiles } from '../../shared/watch'
 import { WATCHED_FRACTION } from '../../shared/watch'
 import { logw } from './logger'
@@ -22,11 +23,11 @@ export async function readWatch(folder: string): Promise<WatchFiles> {
   const text = await file.text()
   try {
     const data = JSON.parse(text) as { files?: WatchFiles }
-    if (!data.files || typeof data.files !== 'object') throw new Error('sem "files"')
+    if (!data.files || typeof data.files !== 'object') throw new Error('no "files"')
     return data.files
   } catch (err) {
     // Guarda o original: a próxima gravação vai recriar o arquivo.
-    logw(`${path} ilegível (${(err as Error).message}) — cópia em ${FILE_NAME}.bak`)
+    logw(msg('progressUnreadable', { path, err: (err as Error).message, backup: `${FILE_NAME}.bak` }))
     await Bun.write(`${path}.bak`, text, { createPath: false }).catch(() => {})
     return {}
   }

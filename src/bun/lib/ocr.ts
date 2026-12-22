@@ -1,3 +1,4 @@
+import { msg } from './messages'
 import { resolveBinary } from './ffmpeg'
 import { logi, logw } from './logger'
 import { basename, dirname, extname, joinPath } from './paths'
@@ -163,19 +164,19 @@ export async function ocrPgsToSrt(
 /** Extrai o .sup (cacheado) e decodifica os bitmaps PGS com seus timestamps. */
 async function extractPgsImages(videoPath: string, index: number): Promise<SubtitleImage[]> {
   const ffmpeg = await resolveBinary('ffmpeg')
-  if (!ffmpeg) throw new Error('ffmpeg não encontrado.')
+  if (!ffmpeg) throw new Error(msg('noFfmpeg'))
   const size = Bun.file(videoPath).size
   const tmpDir = process.env.TMPDIR ?? '/tmp'
   const supPath = joinPath(tmpDir, `legenda-ocr-${size}-${index}.sup`)
   if (!(await Bun.file(supPath).exists()) || Bun.file(supPath).size === 0) {
-    logi('OCR: extraindo a faixa PGS do vídeo (pode levar um pouco)…')
+    logi(msg('ocrExtractingPgs'))
     const ex = Bun.spawn(
       [ffmpeg, '-y', '-v', 'error', '-i', videoPath, '-map', `0:${index}`, '-c:s', 'copy', supPath],
       { stdout: 'ignore', stderr: 'pipe' }
     )
-    if ((await ex.exited) !== 0) throw new Error('Falha ao extrair a faixa PGS do vídeo.')
+    if ((await ex.exited) !== 0) throw new Error(msg('ocrPgsFailed'))
   } else {
-    logi('OCR: reusando o .sup já extraído')
+    logi(msg('ocrPgsReuse'))
   }
   return parsePgs(new Uint8Array(await Bun.file(supPath).arrayBuffer()))
 }
@@ -195,7 +196,7 @@ async function renderVobsubImages(
 ): Promise<SubtitleImage[]> {
   const ffmpeg = await resolveBinary('ffmpeg')
   const ffprobe = await resolveBinary('ffprobe')
-  if (!ffmpeg || !ffprobe) throw new Error('ffmpeg/ffprobe não encontrado.')
+  if (!ffmpeg || !ffprobe) throw new Error(msg('noFfmpeg'))
 
   // Tempos exatos: cada pacote de legenda tem pts + duração.
   const timings: Array<{ startMs: number; endMs: number }> = []
@@ -214,7 +215,7 @@ async function renderVobsubImages(
       timings.push({ startMs: Math.round(s * 1000), endMs: Math.round((s + (Number.isFinite(d) && d > 0 ? d : 2)) * 1000) })
     }
   }
-  logi(`OCR VobSub: renderizando ${timings.length} evento(s) com o ffmpeg…`)
+  logi(msg('vobsubRendering', { n: timings.length }))
 
   // sub2video: uma imagem (PGM) por evento, texto preto em branco. Downscale
   // pra no máx. 1280 de largura (OCR já rende bem e economiza CPU/memória).
@@ -255,7 +256,7 @@ async function renderVobsubImages(
       const cropped = cropDark(frame.img)
       if (cropped) {
         content.push(cropped) // descarta frames "limpos" (em branco)
-        if (content.length % 200 === 0) logi(`OCR VobSub: ${content.length} imagens renderizadas…`)
+        if (content.length % 200 === 0) logi(msg('vobsubProgress', { n: content.length }))
       }
     }
     if (done) break
@@ -263,7 +264,7 @@ async function renderVobsubImages(
   await proc.exited
 
   if (content.length !== timings.length) {
-    logw(`OCR VobSub: ${content.length} imagens vs ${timings.length} tempos — casando pelo menor.`)
+    logw(msg('vobsubMismatch', { images: content.length, times: timings.length }))
   }
   const n = Math.min(content.length, timings.length)
   for (let i = 0; i < n; i++) {
@@ -374,12 +375,12 @@ async function ocrImagesToSrt(
   } else {
     const tesseract = await resolveBinary('tesseract')
     if (!tesseract) {
-      throw new Error('Nenhum OCR disponível: instale o Tesseract (brew install tesseract).')
+      throw new Error(msg('ocrNone'))
     }
     const tLang = TESS_LANG[language.toLowerCase()] ?? 'eng'
     const langs = await availableLangs(tesseract)
     if (!langs.has(tLang)) {
-      throw new Error(`Idioma "${tLang}" do Tesseract não instalado. Rode: brew install tesseract-lang`)
+      throw new Error(msg('tesseractLang', { lang: tLang }))
     }
     engineLabel = `Tesseract ${tLang}`
     chunkSize = 8
@@ -420,12 +421,12 @@ async function ocrImagesToSrt(
   onProgress(start, images.length)
   if (start >= images.length) {
     await removeFile(markerPath) // já estava completo
-    logi(`OCR já completo (${cues.length} falas): ${srtPath}`)
+    logi(msg('ocrAlreadyDone', { n: cues.length, path: srtPath }))
     return srtPath
   }
 
   logi(
-    `OCR ${start > 0 ? `retomando da imagem ${start + 1}` : 'iniciando'} de ${images.length} (${engineLabel})`
+    msg(start > 0 ? 'ocrResuming' : 'ocrStarting', { start: start + 1, total: images.length, engine: engineLabel })
   )
   await Bun.write(markerPath, String(images.length)) // marca "incompleto"
 
@@ -445,9 +446,9 @@ async function ocrImagesToSrt(
 
   if (k < images.length) {
     // cancelado no meio — mantém o parcial + marcador para retomar depois
-    throw new Error('Tradução cancelada.')
+    throw new Error(msg('cancelled'))
   }
   await removeFile(markerPath) // completo
-  logi(`OCR concluído (${engineLabel}): ${cues.length} falas → ${srtPath}`)
+  logi(msg('ocrDone', { engine: engineLabel, n: cues.length, path: srtPath }))
   return srtPath
 }

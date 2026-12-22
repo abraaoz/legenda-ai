@@ -6,6 +6,8 @@
 // (appId CC1AD845) → CONNECT no transportId da sessão → LOAD (com faixa de
 // legenda VTT) → PLAY/PAUSE/SEEK/STOP.
 
+import { msg } from '../messages'
+
 const NS_CONNECTION = 'urn:x-cast:com.google.cast.tp.connection'
 const NS_HEARTBEAT = 'urn:x-cast:com.google.cast.tp.heartbeat'
 const NS_RECEIVER = 'urn:x-cast:com.google.cast.receiver'
@@ -218,7 +220,7 @@ export class CastConnection {
     return new Promise((resolve, reject) => {
       this.pending.set(requestId, { resolve, reject })
       setTimeout(() => {
-        if (this.pending.delete(requestId)) reject(new Error('Cast: tempo esgotado esperando resposta'))
+        if (this.pending.delete(requestId)) reject(new Error(msg('castTimeout')))
       }, 10000)
       this.write(namespace, { ...payloadObj, requestId }, dest)
     })
@@ -230,7 +232,7 @@ export class CastConnection {
     const status = res.status as { applications?: Array<Record<string, string>> } | undefined
     const app =
       status?.applications?.find((a) => a.appId === appId) ?? status?.applications?.[0]
-    if (!app?.transportId) throw new Error('Cast: o app não iniciou (sem transportId)')
+    if (!app?.transportId) throw new Error(msg('castNoApp'))
     this.transportId = app.transportId
     // conecta ao canal virtual da sessão (obrigatório antes de mandar mídia)
     this.write(NS_CONNECTION, CONNECT_PAYLOAD, this.transportId)
@@ -288,7 +290,7 @@ export class CastConnection {
   }
 
   private media(type: string, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    if (this.mediaSessionId == null) throw new Error('Cast: nenhuma mídia carregada')
+    if (this.mediaSessionId == null) throw new Error(msg('castNoMedia'))
     return this.request(NS_MEDIA, { type, mediaSessionId: this.mediaSessionId, ...extra }, this.transportId)
   }
   play(): Promise<Record<string, unknown>> {
@@ -318,7 +320,7 @@ export class CastConnection {
     this.heartbeat = null
     if (this.statusPoll) clearInterval(this.statusPoll)
     this.statusPoll = null
-    for (const p of this.pending.values()) p.reject(new Error('Cast: conexão encerrada'))
+    for (const p of this.pending.values()) p.reject(new Error(msg('castClosed')))
     this.pending.clear()
     try {
       this.socket?.end()

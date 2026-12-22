@@ -1,3 +1,4 @@
+import { msg } from './messages'
 import type { DownloadResult, EmbeddedSubtitle } from '../../shared/types'
 import { logd, logi } from './logger'
 import { basename, dirname, extname, joinPath } from './paths'
@@ -70,7 +71,7 @@ export async function listEmbeddedSubtitles(path: string): Promise<EmbeddedSubti
   const ffprobe = await resolveBinary('ffprobe')
   if (!ffprobe) return []
 
-  logd(`ffprobe (legendas) em ${path}`)
+  logd(msg('probingSubs', { path }))
   const proc = Bun.spawn(
     [ffprobe, '-v', 'error', '-select_streams', 's', '-show_streams', '-of', 'json', path],
     { stdout: 'pipe', stderr: 'ignore' }
@@ -105,7 +106,7 @@ export async function extractEmbedded(
   isText = true
 ): Promise<DownloadResult> {
   const ffmpeg = await resolveBinary('ffmpeg')
-  if (!ffmpeg) throw new Error('ffmpeg não encontrado na máquina.')
+  if (!ffmpeg) throw new Error(msg('noFfmpeg'))
 
   const base = basename(path, extname(path))
   // canoniza o código da faixa pro sufixo (ffprobe dá "eng" → arquivo `.en.srt`)
@@ -115,7 +116,7 @@ export async function extractEmbedded(
   const codecArgs = isText ? ['-c:s', 'srt'] : ['-c:s', 'copy']
   const savedPath = joinPath(dirname(path), `${base}.${lang}.${ext}`)
 
-  logi(`ffmpeg: extraindo faixa ${index} (${isText ? 'texto' : 'imagem'}) → ${savedPath}`)
+  logi(msg(isText ? 'extractingTextTrack' : 'extractingImageTrack', { index, path: savedPath }))
   const proc = Bun.spawn([ffmpeg, '-y', '-i', path, '-map', `0:${index}`, ...codecArgs, savedPath], {
     stdout: 'ignore',
     stderr: 'pipe'
@@ -125,18 +126,18 @@ export async function extractEmbedded(
   if (code !== 0) {
     const tail = err.split('\n').slice(-3).join(' ').trim()
     if (isText && /only possible|Invalid argument|bitmap/i.test(err)) {
-      throw new Error('Esta legenda é em imagem (PGS/VobSub) e não pode virar texto — requer OCR.')
+      throw new Error(msg('imageNeedsOcr'))
     }
-    throw new Error(`Falha ao extrair (ffmpeg): ${tail}`)
+    throw new Error(msg('extractFailed', { err: tail }))
   }
-  logi(`Legenda embutida extraída: ${savedPath}`)
+  logi(msg('embeddedExtracted', { path: savedPath }))
   return { savedPath }
 }
 
 /** Extrai a faixa como SRT para memória (sem escrever arquivo) — usado para contar falas. */
 export async function extractEmbeddedToString(path: string, index: number): Promise<string> {
   const ffmpeg = await resolveBinary('ffmpeg')
-  if (!ffmpeg) throw new Error('ffmpeg não encontrado na máquina.')
+  if (!ffmpeg) throw new Error(msg('noFfmpeg'))
   const proc = Bun.spawn(
     [ffmpeg, '-v', 'error', '-i', path, '-map', `0:${index}`, '-c:s', 'srt', '-f', 'srt', 'pipe:1'],
     { stdout: 'pipe', stderr: 'ignore' }

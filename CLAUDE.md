@@ -149,6 +149,8 @@ Detectadas em `dependencies.ts` e exibidas num **checklist visual** nas Configur
 
 - **Prévia sem som nos cards** (`src/bun/lib/preview.ts` + `src/mainview/Preview.tsx`): o WKWebView não toca MKV, então um `Bun.serve` em 127.0.0.1 entrega um poster (quadro em 10% do vídeo) e um **HLS em que cada segmento de 6s é um ffmpeg próprio, rodado só quando o player pede** (`-output_ts_offset` mantém o tempo contínuo entre eles). Só um player toca por vez. Depende de HLS nativo no webview: validado no macOS; **Windows (WebView2) e Linux (WebKitGTK) não testados** (sem HLS, fica só o poster).
 
+- **Textos em 8 idiomas, nunca fixos no código**: os da UI e do menu nativo ficam em `src/shared/i18n.ts` (`translate`); os do backend (log, erros, checklist, diálogos) em `src/bun/lib/messages.ts` (`msg('chave', {params})`, uma entrada por mensagem com todos os idiomas; o compilador acusa idioma faltando, e o pt-PT cai no pt-BR quando omitido). `setLanguage` em `index.ts` aplica o `uiLanguage` aos dois ao abrir e ao salvar/importar configurações. Nunca chamar `msg()` numa constante de módulo (congelaria o idioma) nem comparar o texto de um erro.
+
 ## Como validar mudanças
 
 - `bun run typecheck` sempre.

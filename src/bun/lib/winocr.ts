@@ -1,3 +1,4 @@
+import { msg } from './messages'
 import { logi } from './logger'
 import { joinPath } from './paths'
 import type { SubtitleImage } from './pgs'
@@ -42,7 +43,7 @@ export async function resolveWinOcr(): Promise<string | null> {
   if (resolved !== undefined) return resolved
   const script = joinPath(cacheDir(), 'winocr-v1.ps1')
   await Bun.write(script, Buffer.from(WINOCR_PS1_B64, 'base64').toString('utf8'))
-  logi('OCR do Windows pronto (Windows.Media.Ocr).')
+  logi(msg('winOcrReady'))
   resolved = script
   return script
 }
@@ -117,7 +118,8 @@ export async function winOcrChunk(
   const err = await new Response(proc.stderr).text()
   const code = await proc.exited
   if (code !== 0) {
-    throw new Error(`OCR do Windows falhou (${code}): ${err.slice(0, 200) || 'sem detalhe'}`)
+    if (err.includes('no-ocr-language')) throw new Error(msg('winOcrNoLanguage', { lang }))
+    throw new Error(msg('winOcrFailed', { code, err: err.slice(0, 200) || msg('noDetail') }))
   }
   const segs = out.split(DELIM)
   return images.map((_, j) => (segs[j] ?? '').trim())

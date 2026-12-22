@@ -1,3 +1,4 @@
+import { msg } from './messages'
 import { resolveBinary } from './ffmpeg'
 import { logi, logw } from './logger'
 import { joinPath } from './paths'
@@ -89,15 +90,15 @@ export async function resolveAppleTranslate(): Promise<string | null> {
   }
   const src = joinPath(cacheDir(), 'appletranslate-v1.swift')
   await Bun.write(src, Buffer.from(APPLE_SWIFT_B64, 'base64').toString('utf8'))
-  logi('Compilando o tradutor on-device do macOS (Apple Translation) — só na primeira vez…')
+  logi(msg('appleCompiling'))
   const proc = Bun.spawn([swiftc, '-O', src, '-o', bin], { stdout: 'ignore', stderr: 'pipe' })
   const err = await new Response(proc.stderr).text()
   if ((await proc.exited) !== 0) {
-    logw(`Falha ao compilar o Apple Translation: ${err.split('\n').slice(-2).join(' ')}`)
+    logw(msg('appleCompileFailed', { err: err.split('\n').slice(-2).join(' ') }))
     resolved = null
     return null
   }
-  logi('Apple Translation helper compilado.')
+  logi(msg('appleCompiled'))
   resolved = bin
   return bin
 }
@@ -125,7 +126,7 @@ export async function appleTranslateBatch(
   const err = await new Response(proc.stderr).text()
   const code = await proc.exited
   if (code !== 0) {
-    throw new Error(`Apple Translation falhou (${code}): ${err.slice(0, 200) || 'sem detalhe'}`)
+    throw new Error(msg('appleFailed', { code, err: err.slice(0, 200) || msg('noDetail') }))
   }
   const segs = out.split(NUL)
   // O motor às vezes insere linha em branco (\n\n) numa fala de 2 linhas; isso

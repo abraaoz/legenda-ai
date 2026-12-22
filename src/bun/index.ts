@@ -1,5 +1,6 @@
 import { ApplicationMenu, BrowserView, BrowserWindow, Updater, Utils } from 'electrobun/bun'
 import { translate, type TKey } from '../shared/i18n'
+import { version } from '../shared/version'
 import type { LegendaRPC } from '../shared/rpc'
 import type { AppSettings, CastPlaybackStatus, LogEntry } from '../shared/types'
 import type { WatchFiles } from '../shared/watch'
@@ -12,6 +13,7 @@ import { getLogBuffer, loge, logi, setLogSink } from './lib/logger'
 import { ocrImageToSrt } from './lib/ocr'
 import { forgetWatched, markWatched, readWatch, setWatchSink } from './lib/watch'
 import { listModels } from './lib/ollama'
+import { msg, setMessageLanguage } from './lib/messages'
 import { previewFor } from './lib/preview'
 import {
   analyzeVideo,
@@ -74,7 +76,7 @@ function logged<A, R>(name: string, fn: (arg: A) => R | Promise<R>): (arg: A) =>
     try {
       const result = await fn(arg)
       const preview = Array.isArray(result)
-        ? `${result.length} item(ns)`
+        ? msg('items', { n: result.length })
         : typeof result === 'object'
           ? JSON.stringify(result).slice(0, 200)
           : String(result)
@@ -132,7 +134,7 @@ const rpc = BrowserView.defineRPC<LegendaRPC>({
       getSettings: logged('getSettings', () => getSettings()),
       saveSettings: logged('saveSettings', (settings) => applySettings(settings)),
       exportSettings: logged('exportSettings', async () => {
-        const savedPath = await saveFileDialog('legenda-ai-settings.json', 'Exportar configurações')
+        const savedPath = await saveFileDialog('legenda-ai-settings.json', msg('exportTitle'))
         if (!savedPath) return { savedPath: '' }
         await Bun.write(savedPath, JSON.stringify(await getSettings(), null, 2))
         return { savedPath }
@@ -187,7 +189,7 @@ const rpc = BrowserView.defineRPC<LegendaRPC>({
         async ({ path, index, sourceLanguage, isText }) => {
           const s = await getSettings()
           const translator = await pickTranslator(s, sourceLanguage)
-          logi(`Motor de tradução: ${s.translationProvider}${isText ? '' : ' (com OCR)'}`)
+          logi(msg(isText ? 'engine' : 'engineOcr', { engine: s.translationProvider }))
           const controller = new AbortController()
           activeTranslations.set(path, controller)
           try {
@@ -223,7 +225,7 @@ const rpc = BrowserView.defineRPC<LegendaRPC>({
       aiTranslateSrt: logged('aiTranslateSrt', async ({ videoPath, srtPath, sourceLanguage }) => {
         const s = await getSettings()
         const translator = await pickTranslator(s, sourceLanguage)
-        logi(`Traduzindo legenda .srt externa (motor: ${s.translationProvider})`)
+        logi(msg('translatingSrt', { engine: s.translationProvider }))
         const controller = new AbortController()
         activeTranslations.set(videoPath, controller)
         try {
@@ -296,12 +298,18 @@ function setMenu(lang: string): void {
     }
   ])
 }
-setMenu((await getSettings()).uiLanguage)
 
-/** Grava as configurações e põe o menu no idioma escolhido. */
+/** Idioma da interface no que vem do backend: menu, log, erros e diálogos. */
+function setLanguage(lang: string): void {
+  setMessageLanguage(lang)
+  setMenu(lang)
+}
+setLanguage((await getSettings()).uiLanguage)
+
+/** Grava as configurações e passa a usar o idioma escolhido. */
 async function applySettings(settings: AppSettings): Promise<AppSettings> {
   const saved = await saveSettings(settings)
-  setMenu(saved.uiLanguage)
+  setLanguage(saved.uiLanguage)
   return saved
 }
 
@@ -323,18 +331,18 @@ async function checkForUpdates(): Promise<void> {
   if (updateChecking) return
   updateChecking = true
   try {
-    logi('Buscando atualizações…')
+    logi(msg('updateChecking'))
     const info = await Updater.checkForUpdate()
     if (!info.updateAvailable) {
-      logi(`Você já está na versão mais recente${info.version ? ` (${info.version})` : ''}.`)
+      logi(msg('updateNone', { version }))
       return
     }
-    logi(`Atualização disponível: ${info.version}. Baixando…`)
+    logi(msg('updateFound', { version: info.version }))
     await Updater.downloadUpdate()
-    logi('Atualização baixada — aplicando e reiniciando…')
+    logi(msg('updateReady'))
     await Updater.applyUpdate()
   } catch (err) {
-    loge(`Falha ao atualizar: ${(err as Error).message}`)
+    loge(msg('updateFailed', { err: (err as Error).message }))
   } finally {
     updateChecking = false
   }
@@ -345,4 +353,4 @@ ApplicationMenu.on('application-menu-clicked', (event) => {
   if (action === 'check-for-updates') void checkForUpdates()
 })
 
-logi('App iniciado — backend pronto.')
+logi(msg('appStarted'))

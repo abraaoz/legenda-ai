@@ -1,3 +1,4 @@
+import { msg } from './messages'
 import { resolveBinary } from './ffmpeg'
 import { logi, logw } from './logger'
 import { joinPath } from './paths'
@@ -60,15 +61,15 @@ export async function resolveVisionOcr(): Promise<string | null> {
   }
   const src = joinPath(cacheDir(), 'visionocr-v1.swift')
   await Bun.write(src, Buffer.from(VISION_SWIFT_B64, 'base64').toString('utf8'))
-  logi('Compilando o helper de OCR do macOS (Vision) — só na primeira vez…')
+  logi(msg('visionCompiling'))
   const proc = Bun.spawn([swiftc, '-O', src, '-o', bin], { stdout: 'ignore', stderr: 'pipe' })
   const err = await new Response(proc.stderr).text()
   if ((await proc.exited) !== 0) {
-    logw(`Falha ao compilar o Vision (caindo para Tesseract): ${err.split('\n').slice(-2).join(' ')}`)
+    logw(msg('visionCompileFailed', { err: err.split('\n').slice(-2).join(' ') }))
     resolved = null
     return null
   }
-  logi('Vision helper compilado.')
+  logi(msg('visionCompiled'))
   resolved = bin
   return bin
 }

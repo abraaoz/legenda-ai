@@ -1,3 +1,4 @@
+import { msg } from './messages'
 import type { DependencyStatus } from '../../shared/types'
 import { clearBinaryCache, resolveBinary } from './ffmpeg'
 import { logi } from './logger'
@@ -8,8 +9,6 @@ import { hasAppleTranslate } from './apple'
 import { joinPath } from './paths'
 import { getSettings } from './settings'
 
-const INSTALL_HINT = process.platform === 'darwin' ? 'instale com: brew install ffmpeg' : 'instale o ffmpeg'
-
 /** Teste funcional de escrita em disco — a "permissão" que importa: salvar .srt. */
 async function checkDiskWrite(): Promise<DependencyStatus> {
   const tmpDir = process.env.TMPDIR ?? process.env.TEMP ?? '/tmp'
@@ -17,19 +16,19 @@ async function checkDiskWrite(): Promise<DependencyStatus> {
   try {
     await Bun.write(tmp, 'ok')
     const back = await Bun.file(tmp).text()
-    if (back !== 'ok') throw new Error('leitura divergente')
+    if (back !== 'ok') throw new Error(msg('depDiskMismatch'))
     return {
-      name: 'Gravação em disco',
+      name: msg('depDisk'),
       found: true,
-      detail: `escrita/leitura OK (${tmpDir})`,
-      purpose: 'Salvar os .srt baixados/extraídos/traduzidos'
+      detail: msg('depDiskOk', { dir: tmpDir }),
+      purpose: msg('depDiskFor')
     }
   } catch (err) {
     return {
-      name: 'Gravação em disco',
+      name: msg('depDisk'),
       found: false,
-      detail: `falhou: ${(err as Error).message}`,
-      purpose: 'Salvar os .srt baixados/extraídos/traduzidos'
+      detail: msg('depDiskFailed', { err: (err as Error).message }),
+      purpose: msg('depDiskFor')
     }
   }
 }
@@ -40,9 +39,10 @@ async function checkDiskWrite(): Promise<DependencyStatus> {
  * aberto pelo Finder é mínimo. O app não precisa de Accessibility.
  */
 export async function checkDependencies(): Promise<DependencyStatus[]> {
-  logi('Verificando dependências externas…')
+  logi(msg('depChecking'))
   clearBinaryCache()
 
+  const noFfmpeg = msg(process.platform === 'darwin' ? 'depNoFfmpegMac' : 'depNoFfmpeg')
   const ffprobe = await resolveBinary('ffprobe')
   const ffmpeg = await resolveBinary('ffmpeg')
   const tesseract = await resolveBinary('tesseract')
@@ -60,69 +60,71 @@ export async function checkDependencies(): Promise<DependencyStatus[]> {
     name: 'Azure Translator',
     found: azureConfigured,
     detail: azureConfigured
-      ? `configurado (região ${settings.azureRegion})`
-      : 'sem credenciais — opcional (tradução na nuvem)',
-    purpose: 'Tradução de legendas (Azure)'
+      ? msg('depAzureOk', { region: settings.azureRegion })
+      : msg('depNoAzure'),
+    purpose: msg('depAzureFor')
   }
 
   return [
     {
       name: 'ffprobe',
       found: ffprobe !== null,
-      detail: ffprobe ?? `não encontrado — ${INSTALL_HINT}`,
-      purpose: 'Detectar legendas embutidas no vídeo'
+      detail: ffprobe ?? noFfmpeg,
+      purpose: msg('depFfprobeFor')
     },
     {
       name: 'ffmpeg',
       found: ffmpeg !== null,
-      detail: ffmpeg ?? `não encontrado — ${INSTALL_HINT}`,
-      purpose: 'Extrair/traduzir legendas embutidas'
+      detail: ffmpeg ?? noFfmpeg,
+      purpose: msg('depFfmpegFor')
     },
     {
       name: 'Vision (macOS)',
       found: vision,
       detail: vision
-        ? 'OCR nativo do macOS — engine padrão (melhor qualidade)'
+        ? msg('depVisionOk')
         : process.platform === 'darwin'
-          ? 'indisponível (precisa do swiftc / Xcode CLT)'
-          : 'só no macOS',
-      purpose: 'OCR de legendas em imagem (PGS/Blu-ray)'
+          ? msg('depNeedsSwift')
+          : msg('depOnlyMac'),
+      purpose: msg('depOcrFor')
     },
     {
       name: 'Windows OCR',
       found: winOcr,
       detail: winOcr
-        ? 'OCR nativo do Windows (Windows.Media.Ocr) — engine padrão no Windows'
+        ? msg('depWinOcrOk')
         : process.platform === 'win32'
-          ? 'indisponível'
-          : 'só no Windows',
-      purpose: 'OCR de legendas em imagem (PGS/Blu-ray)'
+          ? msg('depUnavailable')
+          : msg('depOnlyWindows'),
+      purpose: msg('depOcrFor')
     },
     {
       name: 'Tesseract',
       found: tesseract !== null,
       detail: tesseract
-        ? `${tesseract}${vision || winOcr ? ' — fallback' : ''}`
-        : 'não encontrado — fallback de OCR (Linux, ou sem engine nativo)',
-      purpose: 'OCR de legendas em imagem (fallback / Linux)'
+        ? vision || winOcr
+          ? msg('depFallback', { path: tesseract })
+          : tesseract
+        : msg('depNoTesseract'),
+      purpose: msg('depOcrFor')
     },
     {
       name: 'Ollama',
       found: ollama.available,
       detail: ollama.available
-        ? `${ollama.models.length} modelo(s) em ${settings.ollamaUrl}`
-        : `servidor não respondeu em ${settings.ollamaUrl} — instale em ollama.com`,
-      purpose: 'Tradução local de legendas'
+        ? msg('depOllamaOk', { n: ollama.models.length, url: settings.ollamaUrl })
+        : msg('depNoOllama', { url: settings.ollamaUrl }),
+      purpose: msg('depOllamaFor')
     },
     {
       name: 'Apple Translation (macOS)',
       found: appleTranslate,
       detail: appleTranslate
-        ? 'tradução on-device do macOS — offline, grátis, sem limite de taxa'
+        ? msg('depAppleOk')
         : process.platform === 'darwin'
-          ? 'indisponível (requer macOS 15+ e swiftc / Xcode CLT)'
-          : 'só no macOS',
-      purpose: 'Tradução de legendas (Apple, on-device)'
+          ? msg('depNeedsMac15')
+          : msg('depOnlyMac'),
+      purpose: msg('depAppleFor')
     },
     azure,
     disk

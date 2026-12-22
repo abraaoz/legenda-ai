@@ -1,3 +1,4 @@
+import { msg } from './messages'
 import { logd } from './logger'
 
 // Cliente mínimo do Ollama (servidor local em http://localhost:11434 por padrão).
@@ -50,7 +51,7 @@ export async function chat(
     })
   })
   if (!res.ok) {
-    throw new Error(`Ollama respondeu ${res.status}: ${await res.text()}`)
+    throw new Error(msg('ollamaFailed', { status: res.status, err: await res.text() }))
   }
   const data = (await res.json()) as { message?: { content?: string } }
   return data.message?.content ?? ''

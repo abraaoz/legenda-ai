@@ -2,6 +2,8 @@
 // abrir). Mesmo padrão do open: osascript (macOS) / zenity (Linux) / PowerShell
 // (Windows) — sem dependência nativa extra e sem depender do processo da GUI.
 
+import { msg } from './messages'
+
 async function run(cmd: string[]): Promise<string> {
   const proc = Bun.spawn(cmd, { stdout: 'pipe', stderr: 'ignore' })
   const out = await new Response(proc.stdout).text()
@@ -10,7 +12,7 @@ async function run(cmd: string[]): Promise<string> {
 }
 
 /** Abre um "Salvar como" e retorna o caminho escolhido (ou '' se cancelado). */
-export async function saveFileDialog(defaultName: string, title = 'Salvar'): Promise<string> {
+export async function saveFileDialog(defaultName: string, title: string): Promise<string> {
   switch (process.platform) {
     case 'darwin':
       return run([
@@ -32,7 +34,7 @@ export async function saveFileDialog(defaultName: string, title = 'Salvar'): Pro
         'Add-Type -AssemblyName System.Windows.Forms',
         '$d = New-Object System.Windows.Forms.SaveFileDialog',
         `$d.FileName = '${defaultName.replace(/'/g, "''")}'`,
-        "$d.Filter = 'JSON|*.json|Todos|*.*'",
+        `$d.Filter = 'JSON|*.json|${msg('allFiles')}|*.*'`,
         "if ($d.ShowDialog() -eq 'OK') { $d.FileName }"
       ].join('; ')
       return run(['powershell', '-NoProfile', '-Command', ps])

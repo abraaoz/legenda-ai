@@ -6,6 +6,8 @@
 // Legenda: usamos a extensão da Samsung `sec:CaptionInfoEx` no DIDL-Lite +
 // um segundo <res> text/srt. A TV puxa o .srt do nosso servidor de mídia.
 
+import { msg } from '../messages'
+
 const SERVICE = 'urn:schemas-upnp-org:service:AVTransport:1'
 
 function xmlEscape(s: string): string {
@@ -134,7 +136,7 @@ export class DlnaConnection {
 
   // A "conexão" DLNA não tem handshake — só validamos que há URL de controle.
   async open(): Promise<void> {
-    if (!this.controlUrl) throw new Error('DLNA: dispositivo sem URL de controle (AVTransport)')
+    if (!this.controlUrl) throw new Error(msg('dlnaNoControl'))
   }
 
   // Compat com o fluxo do manager (Chromecast tem launch()); no DLNA é no-op.

@@ -1,3 +1,4 @@
+import { msg } from './messages'
 import type { ValidateResult } from '../../shared/types'
 import { logd, logw } from './logger'
 
@@ -33,7 +34,7 @@ export async function azureTranslate(
   url.searchParams.set('to', to)
 
   const body = JSON.stringify(texts.map((text) => ({ text })))
-  logd(`Azure Translator → ${to} (${texts.length} textos, ${body.length} bytes)`)
+  logd(msg('azureRequest', { to, n: texts.length, bytes: body.length }))
 
   // Retenta em 429 (limite de taxa), respeitando Retry-After ou backoff exponencial.
   for (let attempt = 0; ; attempt++) {
@@ -53,9 +54,9 @@ export async function azureTranslate(
       // tempo em esperas curtas que ele nunca aceita. Retry-After tem prioridade.
       const headerWait = Number(res.headers.get('Retry-After'))
       const wait = headerWait > 0 ? headerWait : Math.min(30 + attempt * 15, 90)
-      logw(`Azure 429 (limite de taxa) — aguardando ${wait}s e tentando de novo…`)
+      logw(msg('azureWait', { sec: wait }))
       await Bun.sleep(wait * 1000)
-      if (signal?.aborted) throw new Error('Tradução cancelada.')
+      if (signal?.aborted) throw new Error(msg('cancelled'))
       continue
     }
     if (!res.ok) {
@@ -68,13 +69,13 @@ export async function azureTranslate(
 
 /** Valida a chave/região do Azure fazendo uma tradução mínima. */
 export async function azureValidate(cfg: AzureConfig): Promise<ValidateResult> {
-  if (!cfg.key) return { valid: false, message: 'Informe a chave do Azure.' }
-  if (!cfg.region) return { valid: false, message: 'Informe a região do Azure (ex.: brazilsouth).' }
+  if (!cfg.key) return { valid: false, message: msg('azureEnterKey') }
+  if (!cfg.region) return { valid: false, message: msg('azureEnterRegion') }
   try {
     const out = await azureTranslate(cfg, 'en', ['teste'])
     return out.length > 0
-      ? { valid: true, message: 'Credenciais do Azure válidas ✅' }
-      : { valid: false, message: 'Resposta inesperada do Azure.' }
+      ? { valid: true, message: msg('azureValid') }
+      : { valid: false, message: msg('azureUnexpected') }
   } catch (err) {
     return { valid: false, message: (err as Error).message }
   }

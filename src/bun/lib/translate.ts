@@ -1,3 +1,5 @@
+import { messageLanguage, msg } from './messages'
+import { langLabel } from '../../shared/i18n'
 import type { TranslateResult, TranslationStatus } from '../../shared/types'
 import { appleLang, appleTranslateBatch, resolveAppleTranslate } from './apple'
 import { type AzureConfig, azureTranslate } from './azure'
@@ -60,7 +62,7 @@ export interface BatchTranslator {
 
 /** Motor de tradução via LLM local (Ollama). */
 export function createOllamaTranslator(baseUrl: string, model: string, targetCode: string): BatchTranslator {
-  if (!model) throw new Error('Escolha um modelo do Ollama nas configurações.')
+  if (!model) throw new Error(msg('pickOllamaModel'))
   const targetName = languageName(targetCode)
   return {
     batchSize: 20,
@@ -85,7 +87,7 @@ export function createOllamaTranslator(baseUrl: string, model: string, targetCod
 
 /** Motor de tradução via Azure AI Translator (nuvem). Lotes grandes. */
 export function createAzureTranslator(cfg: AzureConfig, targetCode: string): BatchTranslator {
-  if (!cfg.key) throw new Error('Configure a chave do Azure Translator nas configurações.')
+  if (!cfg.key) throw new Error(msg('azureKeyMissing'))
   const to = azureLangCode(targetCode)
   return {
     batchSize: 100,
@@ -104,7 +106,7 @@ export async function createAppleTranslator(
   targetCode: string
 ): Promise<BatchTranslator> {
   const bin = await resolveAppleTranslate()
-  if (!bin) throw new Error('Tradução da Apple indisponível (requer macOS 15+).')
+  if (!bin) throw new Error(msg('appleUnavailable'))
   const src = sourceCode ? appleLang(sourceCode) : ''
   const tgt = appleLang(targetCode)
   const tmpDir = process.env.TMPDIR ?? '/tmp'
@@ -168,7 +170,7 @@ async function produceSourceSrt(
   // Só reusa se o OCR estiver COMPLETO (sem marcador .part); senão retoma.
   const incomplete = await Bun.file(ocrMarkerPath(cached)).exists()
   if (!incomplete && (await Bun.file(cached).exists()) && (await Bun.file(cached).text()).trim().length > 0) {
-    logi(`OCR já completo, reusando: ${cached}`)
+    logi(msg('ocrReuse', { path: cached }))
     return cached
   }
   return ocrImageToSrt(args.path, args.index, args.sourceLanguage, onOcrProgress, signal)
@@ -246,14 +248,14 @@ async function translateSrtCore(
   signal?: AbortSignal
 ): Promise<TranslateResult> {
   const sourceCues = parseSrt(await Bun.file(sourceSrt).text())
-  if (sourceCues.length === 0) throw new Error('A legenda de origem está vazia.')
+  if (sourceCues.length === 0) throw new Error(msg('sourceEmpty'))
 
   // Origem e destino podem coincidir se os idiomas forem iguais — não
   // sobrescreve a fonte com ela mesma. Compara sem caixa: num filesystem
   // case-insensitive (macOS/Windows) `Filme.pt-br.srt` e `Filme.pt-BR.srt`
   // são o MESMO arquivo; e num case-sensitive continuam sendo o mesmo idioma.
   if (targetPath.toLowerCase() === sourceSrt.toLowerCase()) {
-    throw new Error('Idioma de origem e destino são iguais — nada a traduzir.')
+    throw new Error(msg('sameLanguage'))
   }
   // Retoma de um parcial existente, se ele alinhar com a fonte (mesmos timestamps).
   const translated: Cue[] = []
@@ -262,24 +264,29 @@ async function translateSrtCore(
     const aligned =
       parsed.length <= sourceCues.length && parsed.every((c, k) => c.time === sourceCues[k].time)
     if (aligned) translated.push(...parsed)
-    else logw('Legenda parcial não alinha com a fonte; recomeçando do zero.')
+    else logw(msg('partialMismatch'))
   }
 
   onProgress(translated.length, sourceCues.length)
   if (translated.length >= sourceCues.length) {
-    logi(`Já traduzido (${sourceCues.length} falas): ${targetPath}`)
+    logi(msg('alreadyTranslated', { n: sourceCues.length, path: targetPath }))
     return { savedPath: targetPath, done: sourceCues.length, total: sourceCues.length }
   }
   const batchSize = translate.batchSize
   logi(
-    `${translated.length > 0 ? `Retomando da fala ${translated.length + 1}` : 'Traduzindo'} de ${sourceCues.length} para ${languageName(targetCode)} (lotes de ${batchSize})`
+    msg(translated.length > 0 ? 'resumingLines' : 'translatingLines', {
+      start: translated.length + 1,
+      total: sourceCues.length,
+      lang: langLabel(messageLanguage(), targetCode),
+      batch: batchSize
+    })
   )
 
   // 3. traduz em lotes, gravando o arquivo após CADA lote
   for (let i = translated.length; i < sourceCues.length; i += batchSize) {
     if (signal?.aborted) break
     const batch = sourceCues.slice(i, i + batchSize)
-    logi(`Lote: falas ${i + 1}–${i + batch.length} de ${sourceCues.length}`)
+    logi(msg('batch', { from: i + 1, to: i + batch.length, total: sourceCues.length }))
     let outputs: string[]
     try {
       outputs = await translate.run(batch.map((c) => c.text), signal)
@@ -300,8 +307,8 @@ async function translateSrtCore(
   const done = translated.length
   logi(
     done >= sourceCues.length
-      ? `Tradução concluída: ${targetPath}`
-      : `Tradução interrompida em ${done}/${sourceCues.length} (salva): ${targetPath}`
+      ? msg('translationDone', { path: targetPath })
+      : msg('translationStopped', { done, total: sourceCues.length, path: targetPath })
   )
   return { savedPath: targetPath, done, total: sourceCues.length }
 }

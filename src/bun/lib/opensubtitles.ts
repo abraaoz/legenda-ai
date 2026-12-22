@@ -1,3 +1,4 @@
+import { msg } from './messages'
 import type {
   DownloadResult,
   SubtitleResult,
@@ -36,7 +37,7 @@ function headers(apiKey: string): Record<string, string> {
  */
 export async function computeOpenSubtitlesHash(path: string, size: number): Promise<string> {
   if (size < HASH_CHUNK_SIZE * 2) {
-    throw new Error('Arquivo muito pequeno para calcular o hash do OpenSubtitles.')
+    throw new Error(msg('fileTooSmall'))
   }
 
   const file = Bun.file(path)
@@ -53,16 +54,21 @@ export async function computeOpenSubtitlesHash(path: string, size: number): Prom
 
 /** Lê o arquivo do disco e produz o VideoInfo (hash, tamanho, legendas embutidas). */
 export async function analyzeVideo(path: string): Promise<VideoInfo> {
-  logd(`Analisando arquivo: ${path}`)
+  logd(msg('analyzingFile', { path }))
   const size = Bun.file(path).size
-  if (!size) throw new Error(`Não foi possível ler o arquivo: ${path}`)
+  if (!size) throw new Error(msg('fileUnreadable', { path }))
   const hash = await computeOpenSubtitlesHash(path, size)
   const ffmpegAvailable = await hasFfmpeg()
   const embedded = ffmpegAvailable ? await listEmbeddedSubtitles(path) : []
   const external = await findExternalSubtitles(path)
   const ocrAvailable = await hasOcr()
   logi(
-    `hash=${hash} · ${(size / 1024 ** 2).toFixed(0)} MB · ${embedded.length} embutida(s) · ${external.length} .srt externa(s)`
+    msg('fileAnalyzed', {
+      hash,
+      mb: (size / 1024 ** 2).toFixed(0),
+      embedded: embedded.length,
+      external: external.length
+    })
   )
   return { path, name: basename(path), size, hash, embedded, external, ffmpegAvailable, ocrAvailable }
 }
@@ -74,11 +80,11 @@ export async function analyzeVideo(path: string): Promise<VideoInfo> {
  */
 export async function validateApiKey(apiKey: string): Promise<ValidateResult> {
   const key = apiKey.trim()
-  if (!key) return { valid: false, message: 'Informe uma chave primeiro.' }
+  if (!key) return { valid: false, message: msg('keyEmpty') }
   if (/\s|https?:|\//i.test(key)) {
     return {
       valid: false,
-      message: 'Isso parece um link/URL — cole a API Key (a string) da página Consumers, não o link.'
+      message: msg('keyIsUrl')
     }
   }
   try {
@@ -87,17 +93,17 @@ export async function validateApiKey(apiKey: string): Promise<ValidateResult> {
     url.searchParams.set('moviehash', '0000000000000000')
     url.searchParams.sort()
     const res = await fetch(url, { headers: headers(key) })
-    if (res.ok) return { valid: true, message: 'Chave válida ✅' }
+    if (res.ok) return { valid: true, message: msg('keyValid') }
     if (res.status === 403) {
       return {
         valid: false,
-        message: 'Chave rejeitada (403). Confirme que colou a API Key correta do seu consumer.'
+        message: msg('keyRejected')
       }
     }
-    if (res.status === 401) return { valid: false, message: 'Chave inválida ou não autorizada.' }
-    return { valid: false, message: `Não foi possível validar (HTTP ${res.status}).` }
+    if (res.status === 401) return { valid: false, message: msg('keyInvalid') }
+    return { valid: false, message: msg('keyCheckFailed', { status: res.status }) }
   } catch (err) {
-    return { valid: false, message: `Erro de rede: ${(err as Error).message}` }
+    return { valid: false, message: msg('networkError', { err: (err as Error).message }) }
   }
 }
 
@@ -123,9 +129,7 @@ export async function searchSubtitles(
   language: string
 ): Promise<SubtitleResult[]> {
   if (!apiKey) {
-    throw new Error(
-      'Configure sua chave da API do OpenSubtitles nas configurações antes de buscar.'
-    )
+    throw new Error(msg('apiKeyMissing'))
   }
 
   // Busca APENAS por hash do vídeo (correspondência exata de sincronia).
@@ -140,12 +144,12 @@ export async function searchSubtitles(
   logd(`OpenSubtitles GET ${url.toString()}`)
   const res = await fetch(url, { headers: headers(apiKey) })
   if (!res.ok) {
-    throw new Error(`Falha na busca (${res.status}): ${await res.text()}`)
+    throw new Error(msg('searchFailed', { status: res.status, err: await res.text() }))
   }
 
   const body = (await res.json()) as { data?: RawSubtitle[] }
   const items = body.data ?? []
-  logi(`OpenSubtitles retornou ${items.length} resultado(s)`)
+  logi(msg('searchResults', { n: items.length }))
 
   return items
     .map((item): SubtitleResult => {
@@ -179,7 +183,7 @@ export async function downloadSubtitle(
   result: SubtitleResult
 ): Promise<DownloadResult> {
   if (!apiKey) {
-    throw new Error('Configure sua chave da API do OpenSubtitles nas configurações.')
+    throw new Error(msg('apiKeyMissing'))
   }
 
   const linkRes = await fetch(`${API_BASE}/download`, {
@@ -188,15 +192,15 @@ export async function downloadSubtitle(
     body: JSON.stringify({ file_id: result.fileId })
   })
   if (!linkRes.ok) {
-    throw new Error(`Falha ao gerar o download (${linkRes.status}): ${await linkRes.text()}`)
+    throw new Error(msg('downloadLinkFailed', { status: linkRes.status, err: await linkRes.text() }))
   }
 
   const { link } = (await linkRes.json()) as { link?: string }
-  if (!link) throw new Error('A API não retornou um link de download.')
+  if (!link) throw new Error(msg('downloadNoLink'))
 
-  logd(`Baixando legenda de ${link}`)
+  logd(msg('downloadingSub', { link }))
   const fileRes = await fetch(link)
-  if (!fileRes.ok) throw new Error(`Falha ao baixar a legenda (${fileRes.status}).`)
+  if (!fileRes.ok) throw new Error(msg('downloadFailed', { status: fileRes.status }))
 
   const ext = extname(result.fileName) || '.srt'
   const base = basename(video.path, extname(video.path))
@@ -205,7 +209,7 @@ export async function downloadSubtitle(
 
   // Bun.write aceita a Response diretamente e grava o corpo em disco.
   await Bun.write(savedPath, fileRes)
-  logi(`Legenda salva: ${savedPath}`)
+  logi(msg('subSaved', { path: savedPath }))
 
   return { savedPath }
 }

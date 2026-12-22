@@ -5,6 +5,7 @@
 // Só atende vídeos registrados por `previewFor`, por um id aleatório: nenhum
 // caminho do disco vem da URL.
 
+import { msg } from './messages'
 import { resolveBinary } from './ffmpeg'
 import { logw } from './logger'
 import type { PreviewInfo } from '../../shared/types'
@@ -97,7 +98,7 @@ async function convert(
   ])
   if (signal.aborted) return null
   if ((await proc.exited) === 0 && bytes.byteLength > 0) return bytes
-  logw(`Prévia: o ffmpeg falhou em ${path}: ${err.trim().split('\n').slice(-1)[0]}`)
+  logw(msg('previewFailed', { path, err: err.trim().split('\n').at(-1) ?? '' }))
   return null
 }
 
