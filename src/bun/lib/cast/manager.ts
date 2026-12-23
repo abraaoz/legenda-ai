@@ -7,10 +7,10 @@ import { WATCHED_FRACTION, watchKey } from '../../../shared/watch'
 import { resolveBinary } from '../ffmpeg'
 import { logi, loge, logw } from '../logger'
 import { saveProgress } from '../watch'
-import { discoverCastDevices, discoverDlnaDevices, localIp } from './discover'
+import { arrangeDevices, discoverCastDevices, discoverDlnaDevices, localIp } from './discover'
 import { CastConnection } from './client'
 import { DlnaConnection } from './dlna'
-import { startCastServer, DlnaPreTranscode, type CastServer } from './server'
+import { startCastServer, stopTranscodes, DlnaPreTranscode, type CastServer } from './server'
 
 /** Interface mínima comum às duas conexões (Chromecast e DLNA). */
 interface CastControllable {
@@ -163,7 +163,7 @@ export async function castDiscover(): Promise<CastDevice[]> {
   ])
   const byId = new Map<string, CastDevice>()
   for (const d of [...cast, ...dlna]) byId.set(`${d.protocol}:${d.id}`, d)
-  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name))
+  return arrangeDevices([...byId.values()])
 }
 
 /** Toca UM item — encerra o anterior mas PRESERVA a fila (usado no avanço). */
@@ -389,6 +389,13 @@ export async function castStop(): Promise<void> {
   qIndex = -1
   advancing = false
   await teardown()
+}
+
+/** Ao fechar o app: salva o ponto, para a TV e não deixa conversão rodando. Tem
+ * prazo, porque uma TV que não responde não pode impedir o app de fechar. */
+export async function castShutdown(): Promise<void> {
+  await Promise.race([castStop().catch(() => {}), Bun.sleep(3000)])
+  await Promise.race([stopTranscodes(), Bun.sleep(2000)])
 }
 
 /** Encerra a sessão atual (conn/server/temp) SEM mexer na fila — usado no

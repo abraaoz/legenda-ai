@@ -1,10 +1,10 @@
-import { ApplicationMenu, BrowserView, BrowserWindow, Updater, Utils } from 'electrobun/bun'
+import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Updater, Utils } from 'electrobun/bun'
 import { translate, type TKey } from '../shared/i18n'
 import { version } from '../shared/version'
 import type { LegendaRPC } from '../shared/rpc'
 import type { AppSettings, CastPlaybackStatus, LogEntry } from '../shared/types'
 import type { WatchFiles } from '../shared/watch'
-import { castControl, castDiscover, castStart, castStartQueue, setCastStatusSink } from './lib/cast/manager'
+import { castControl, castDiscover, castShutdown, castStart, castStartQueue, setCastStatusSink } from './lib/cast/manager'
 import { checkDependencies } from './lib/dependencies'
 import { findExternalSubtitles, listVideosInFolder } from './lib/files'
 import { extractEmbedded } from './lib/ffmpeg'
@@ -325,6 +325,25 @@ setWatchSink((folder, files) => messenger()?.watchChanged({ folder, files }))
 // novo no GitHub (release.baseUrl), baixa e aplica reiniciando. Cada mudança de
 // status vai para a coluna de Log. Em builds "dev" o Updater ignora (canal dev).
 Updater.onStatusChange((entry) => logi(`[update] ${entry.status}: ${entry.message}`))
+
+// Ao fechar (Cmd+Q, última janela, atualização), um ffmpeg em andamento
+// sobreviveria ao app. O evento é síncrono: adiamos o fechamento, encerramos a
+// sessão da TV e só então fechamos de vez.
+let shutdown: 'no' | 'running' | 'done' = 'no'
+Electrobun.events.on('before-quit', (event: { response?: { allow: boolean } }) => {
+  if (shutdown === 'done') return
+  event.response = { allow: false }
+  if (shutdown === 'running') return
+  shutdown = 'running'
+  // A janela pode já ter sido fechada: não há mais para quem enviar.
+  setLogSink(() => {})
+  setCastStatusSink(() => {})
+  setWatchSink(() => {})
+  void castShutdown().finally(() => {
+    shutdown = 'done'
+    Utils.quit()
+  })
+})
 
 let updateChecking = false
 async function checkForUpdates(): Promise<void> {

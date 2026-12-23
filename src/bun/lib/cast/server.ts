@@ -84,6 +84,34 @@ const SEG_EST = 6 * 1024 * 1024 // estimativa de tamanho por segmento (~6 MB) p/
 const WAIT_MS = 15000 // espera máx. um segmento aparecer
 
 /** Sessão de transcode HLS estilo Jellyfin: ffmpeg contínuo + restart no seek. */
+/** Conversões em andamento e limpezas pendentes: ao fechar o app, nenhum ffmpeg
+ * nem arquivo temporário pode sobrar (um processo filho sobrevive ao pai). */
+const live = new Set<{ stop(): void }>()
+const cleanups = new Set<Promise<void>>()
+
+/** Mata o ffmpeg e só então apaga a pasta (antes, ele ainda gravaria nela). */
+function discard(proc: Subprocess | null, dir: string): void {
+  const job = (async () => {
+    try {
+      // SIGCONT primeiro: um ffmpeg pausado (SIGSTOP) não processa sinais comuns.
+      if (process.platform !== 'win32') proc?.kill('SIGCONT')
+      proc?.kill('SIGKILL')
+      await proc?.exited
+      await Bun.$`rm -rf ${dir}`.quiet().nothrow()
+    } catch {
+      // melhor esforço
+    }
+  })()
+  cleanups.add(job)
+  void job.then(() => cleanups.delete(job))
+}
+
+/** Encerra todas as conversões e espera a limpeza terminar. */
+export async function stopTranscodes(): Promise<void> {
+  for (const t of [...live]) t.stop()
+  await Promise.all([...cleanups])
+}
+
 class HlsSession {
   private dir: string
   private mem = new Map<number, Uint8Array>() // segmentos EM RAM (servidos daqui)
@@ -92,6 +120,7 @@ class HlsSession {
   private head = -1 // maior segmento CONTÍGUO já produzido pelo ffmpeg atual
   private proc: Subprocess | null = null
   private paused = false
+  private stopped = false
   private lastServed = 0
   private restarting = false
   private starting: Promise<void>
@@ -113,6 +142,7 @@ class HlsSession {
     this.ahead = Math.max(6, Math.round(maxSegs * 0.55)) // à frente (prefetch)
     this.resume = Math.round(this.ahead * 0.7)
     this.dir = joinPath(process.env.TMPDIR ?? '/tmp', `legenda-hls-${Math.floor(Math.random() * 1e9).toString(36)}`)
+    live.add(this)
     this.starting = this.startAt(0)
     this.timer = setInterval(() => void this.tick(), 1000)
   }
@@ -173,6 +203,7 @@ class HlsSession {
     this.startSeg = seg
     this.head = seg - 1 // o novo ffmpeg começa a produzir a partir de `seg`
     await Bun.$`mkdir -p ${this.dir}`.quiet().nothrow() // garante o dir ANTES do ffmpeg
+    if (this.stopped) return // parou enquanto criava a pasta
     this.proc = Bun.spawn(
       [
         this.ffmpeg,
@@ -336,12 +367,11 @@ class HlsSession {
     this.timer = null
     this.mem.clear()
     this.memBytes = 0
-    this.killProc()
-    // .then força a execução (um Bun.$ só criado, sem await/then, não roda).
-    Bun.$`rm -rf ${this.dir}`.quiet().nothrow().then(
-      () => {},
-      () => {}
-    )
+    this.stopped = true
+    live.delete(this)
+    const p = this.proc
+    this.proc = null
+    discard(p, this.dir)
   }
 }
 
@@ -355,6 +385,7 @@ export class DlnaPreTranscode {
   readonly dir: string
   readonly file: string
   private proc: Subprocess | null = null
+  private stopped = false
   readonly done: Promise<boolean>
 
   constructor(
@@ -368,6 +399,7 @@ export class DlnaPreTranscode {
       `legenda-dlna-${Math.floor(Math.random() * 1e9).toString(36)}`
     )
     this.file = joinPath(this.dir, 'out.mkv')
+    live.add(this)
     this.done = this.run(ffmpeg, videoPath, durationSec, onProgress)
   }
 
@@ -378,6 +410,7 @@ export class DlnaPreTranscode {
     onProgress?: (fraction: number) => void
   ): Promise<boolean> {
     await Bun.$`mkdir -p ${this.dir}`.quiet().nothrow()
+    if (this.stopped) return false
     const mac = process.platform === 'darwin'
     this.proc = Bun.spawn(
       [
@@ -414,19 +447,11 @@ export class DlnaPreTranscode {
   }
 
   stop(): void {
+    this.stopped = true
+    live.delete(this)
     const p = this.proc
     this.proc = null
-    if (p) {
-      try {
-        p.kill('SIGKILL')
-      } catch {
-        // ignora
-      }
-    }
-    Bun.$`rm -rf ${this.dir}`.quiet().nothrow().then(
-      () => {},
-      () => {}
-    )
+    discard(p, this.dir)
   }
 }
 

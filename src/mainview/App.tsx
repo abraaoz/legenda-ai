@@ -1124,7 +1124,7 @@ export default function App() {
                             {castDevices.map((d) => (
                               <option key={`${d.protocol}:${d.id}`} value={d.id}>
                                 {d.protocol === "dlna" ? "📡" : "📺"} {d.name}
-                                {d.model ? ` (${d.model})` : ""}
+                                {d.model && !d.name.includes(d.model) ? ` (${d.model})` : ""}
                               </option>
                             ))}
                           </select>
@@ -1247,7 +1247,7 @@ export default function App() {
                               {castDevices.map((d) => (
                                 <option key={`${d.protocol}:${d.id}`} value={d.id}>
                                   {d.protocol === "dlna" ? "📡" : "📺"} {d.name}
-                                  {d.model ? ` (${d.model})` : ""}
+                                  {d.model && !d.name.includes(d.model) ? ` (${d.model})` : ""}
                                 </option>
                               ))}
                             </select>

@@ -203,25 +203,32 @@ function lanCandidates(ips: string[]): string[] {
   )
 }
 
-type MdnsSocket = { s: { send: (d: Uint8Array, p: number, h: string) => unknown }; ip: string }
+type LanSocket = {
+  s: { send: (d: Uint8Array, p: number, h: string) => unknown; close: () => void }
+  ip: string
+}
 
 /**
- * Varre o /24 local mandando a query mDNS UNICAST pra cada host:5353.
- * Motivo: alguns aparelhos (validado: projetor com Google TV) **não respondem à
+ * Varre o /24 local mandando a query UNICAST pra cada host (mDNS e SSDP).
+ * Motivo no mDNS: alguns aparelhos (validado: projetor com Google TV) **não respondem à
  * query multicast**, mas respondem à query direta — e não podemos ouvir o
  * multicast deles porque o macOS ocupa a porta 5353. São ~254 datagramas
  * pequenos, rápidos e restritos à própria sub-rede.
  */
-async function sweepUnicast(sockets: MdnsSocket[], query: Uint8Array): Promise<void> {
+async function sweepUnicast(
+  sockets: LanSocket[],
+  port: number,
+  query: (host: string) => Uint8Array
+): Promise<void> {
   for (const { s, ip } of sockets) {
     const base = ip.replace(/\.\d+$/, '')
     for (let host = 1; host <= 254; host++) {
       const target = `${base}.${host}`
       if (target === ip) continue
       try {
-        s.send(query, MDNS_PORT, target)
+        s.send(query(target), port, target)
       } catch {
-        // buffer de saída cheio — segue
+        // buffer de saída cheio ou host inexistente (EHOSTUNREACH) — segue
       }
       if (host % 64 === 0) await Bun.sleep(5) // deixa o buffer escoar
     }
@@ -266,7 +273,7 @@ export async function discoverCastDevices(timeoutMs = 2500): Promise<CastDevice[
   // Alguns aparelhos (validado: projetor com Google TV, md=C045RGN) IGNORAM a
   // query multicast, mas respondem a uma query UNICAST DIRETA. Como o macOS
   // ocupa a 5353 (não dá pra ouvir o multicast deles), varremos o /24 local.
-  await sweepUnicast(sockets, query)
+  await sweepUnicast(sockets, MDNS_PORT, () => query)
   const half = Math.min(600, timeoutMs / 2)
   await Bun.sleep(half)
   for (const { s } of sockets) {
@@ -292,10 +299,10 @@ const SSDP_ADDR = '239.255.255.250'
 const SSDP_PORT = 1900
 const SSDP_ST = 'urn:schemas-upnp-org:device:MediaRenderer:1'
 
-function ssdpQuery(): Uint8Array {
+function ssdpQuery(host = SSDP_ADDR): Uint8Array {
   const msg =
     'M-SEARCH * HTTP/1.1\r\n' +
-    `HOST: ${SSDP_ADDR}:${SSDP_PORT}\r\n` +
+    `HOST: ${host}:${SSDP_PORT}\r\n` +
     'MAN: "ssdp:discover"\r\n' +
     'MX: 2\r\n' +
     `ST: ${SSDP_ST}\r\n` +
@@ -379,9 +386,9 @@ async function rendersVideo(cmControlUrl: string): Promise<boolean> {
 }
 
 /** Busca o XML de descrição e monta o CastDevice DLNA (ou null se não servir). */
-async function fetchDlnaDevice(location: string): Promise<CastDevice | null> {
+async function fetchDlnaDevice(location: string, timeoutMs: number): Promise<CastDevice | null> {
   try {
-    const res = await fetch(location, { signal: AbortSignal.timeout(4000) })
+    const res = await fetch(location, { signal: AbortSignal.timeout(timeoutMs) })
     if (!res.ok) return null
     const xml = await res.text()
     const controlUrl = serviceControlUrl(xml, location, /AVTransport/i)
@@ -399,6 +406,10 @@ async function fetchDlnaDevice(location: string): Promise<CastDevice | null> {
   }
 }
 
+/** Aparelhos já vistos desde que o app abriu: são consultados de novo a cada
+ * busca, mesmo que não respondam ao SSDP desta vez. */
+const knownLocations = new Set<string>()
+
 /** Descobre dispositivos DLNA/UPnP (MediaRenderer) na LAN via SSDP. */
 export async function discoverDlnaDevices(timeoutMs = 2500): Promise<CastDevice[]> {
   let ips = lanCandidates(await listLocalIPv4())
@@ -406,7 +417,7 @@ export async function discoverDlnaDevices(timeoutMs = 2500): Promise<CastDevice[
   const query = ssdpQuery()
   const locations = new Set<string>()
 
-  const sockets = []
+  const sockets: LanSocket[] = []
   for (const ip of ips) {
     try {
       const s = await Bun.udpSocket({
@@ -423,18 +434,24 @@ export async function discoverDlnaDevices(timeoutMs = 2500): Promise<CastDevice[
       s.setMulticastInterface?.(ip)
       s.setMulticastTTL?.(4)
       s.send(query, SSDP_PORT, SSDP_ADDR)
-      sockets.push(s)
+      sockets.push({ s, ip })
     } catch {
       // interface sem multicast — ignora
     }
   }
+  // O Wi-Fi não retransmite multicast perdido: o Kodi num projetor respondeu a
+  // 3 de 9 buscas multicast e a 9 de 9 diretas. As Samsung são o contrário (só
+  // respondem ao multicast), então usamos os dois.
+  const sweep = (): Promise<void> => sweepUnicast(sockets, SSDP_PORT, ssdpQuery)
+  await sweep()
   // Reenvia em rajadas ao longo da janela — dispositivos SSDP respondem de forma
   // intermitente (uma TV pode não responder à 1ª query), então insistimos.
   const bursts = Math.max(2, Math.floor(timeoutMs / 800))
   const step = timeoutMs / bursts
   for (let i = 1; i < bursts; i++) {
     await Bun.sleep(step)
-    for (const s of sockets) {
+    if (i === 1) await sweep() // a 1ª varredura pode se perder no ARP
+    for (const { s } of sockets) {
       try {
         s.send(query, SSDP_PORT, SSDP_ADDR)
       } catch {
@@ -443,11 +460,36 @@ export async function discoverDlnaDevices(timeoutMs = 2500): Promise<CastDevice[
     }
   }
   await Bun.sleep(step)
-  for (const s of sockets) s.close()
+  for (const { s } of sockets) s.close()
 
-  const devices = await Promise.all([...locations].map(fetchDlnaDevice))
+  const devices = await Promise.all(
+    [...new Set([...locations, ...knownLocations])].map(async (loc) => {
+      const device = await fetchDlnaDevice(loc, locations.has(loc) ? 4000 : 1500)
+      if (device) knownLocations.add(loc)
+      return device
+    })
+  )
   const out = devices.filter((d): d is CastDevice => d != null)
   const byId = new Map<string, CastDevice>()
   for (const d of out) byId.set(d.id, d)
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/**
+ * Ordem da lista (a UI pré-seleciona o primeiro). Quando o MESMO aparelho atende
+ * por DLNA e por Chromecast (ex.: projetor com Google TV e o Kodi aberto), o DLNA
+ * vai pro topo, porque recebe o arquivo original, e o Chromecast, que converte o
+ * x265, vai pro fim. O resto fica em ordem alfabética.
+ */
+export function arrangeDevices(devices: CastDevice[]): CastDevice[] {
+  const twin = (d: CastDevice): CastDevice | undefined =>
+    devices.find((o) => o.host === d.host && o.protocol !== d.protocol)
+  const rank = (d: CastDevice): number => (!twin(d) ? 1 : d.protocol === 'dlna' ? 0 : 2)
+  return [...devices]
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
+    .map((d) => {
+      // "Kodi (192.168.15.25)" → "Kodi (Projetor)": o nome que o usuário conhece.
+      const other = d.protocol === 'dlna' ? twin(d) : undefined
+      return other ? { ...d, name: d.name.replace(d.host, () => other.name) } : d
+    })
 }
